@@ -14,6 +14,32 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `autostart.ts` | `shouldAutoStart(armed, timer, netG, trend)`, `AUTOSTART_THRESHOLD_G` |
 | `ratio.ts` | `targetWater(dose, ratio)`, `progress(netG, target)` |
 | `settings.ts` | `Settings`, `DEFAULTS`, `load(storage)`, `save(storage, s)` (key `pourx.settings`) |
+| `status.ts` | `statusLabel(status, seenScale)` — the status bar text |
+| `format.ts` | `formatWeight`, `formatTime`, `formatFlow`, `formatPercent` (missing → "–") |
+| `graph.ts` | `segments(points)` — splits the flow graph at gaps over `GAP_MS` (1 s) |
+| `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now)` — the brew state the screen shows |
+| `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status` |
+
+## Brew state (`brew.svelte.ts`)
+
+`createBrew(storage, now)` takes the settings storage (or `null`) and a clock (default
+`performance.now`). Fields: `status`, `connected`, `rawG`, `offset`, `netG`, `timer`,
+`elapsedMs`, `flow`, `graph: GraphPoint[]` (`{ elapsedMs, flow }`, recorded while the timer
+runs, capped at 6000 points ≈ 20 min), `settings`, `target`, `progress`. Methods: `onReading`,
+`onStatus`, `tick` (every 250 ms from `App.svelte`), `tare`, `clearTare`, `startStop`,
+`reset`, `setDose`, `setRatio`, `setAutoStart`.
+
+Timer and flow use one clock: the frontend's arrival time of each reading. `t_ms` from Rust is
+kept in the event but not used for brew maths, so the 250 ms tick and the readings never
+disagree. Tare and clear-tare empty the flow window, so the jump in net weight is not a flow.
+
+## Screen (`App.svelte`, `components/`)
+
+`StatusBar` (status dot and text, Tare, Clear when tared) · `WeightDisplay` (net weight,
+dimmed when not connected; time; flow) · `RatioPanel` (coffee dose, ratio, target, progress
+bar) · `FlowGraph` (SVG; x covers at least 1 minute, y at least 8 g/s) · Start/Stop/Resume and
+Reset · auto-start checkbox. Phone-first, max 480 px wide, safe-area padding for the iPhone
+notch, follows the system light/dark setting.
 
 ## Requirements
 
@@ -33,3 +59,8 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 - **BRW-6** Dose, ratio and auto-start are remembered in `localStorage`. Missing, unreadable or
   invalid values fall back to the defaults (dose 15 g, ratio 16, auto-start on) field by field;
   a storage that throws never breaks the app.
+- **BRW-7** A disconnect never resets the brew: timer, tare, graph and the last weight are
+  kept; the weight is dimmed and the status bar says "Reconnecting…" once the scale has been
+  seen. The flow graph is broken at gaps over 1 s instead of drawing a line across them.
+- **UI-1** Phone-first single screen; no horizontal scroll at 320 px wide; usable in a desktop
+  window.

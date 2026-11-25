@@ -1,0 +1,83 @@
+:root {
+  --bg: #f6f1ea;
+  --card: #fffdf9;
+  --fg: #2a211b;
+  --muted: #8a7c70;
+  --line: #e6ddd2;
+  --accent: #b5652b;
+  --accent-fg: #ffffff;
+  --ok: #3f9b5b;
+  --warn: #d9a23b;
+  --danger: #c0453a;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17120f;
+    --card: #221b16;
+    --fg: #f2e9df;
+    --muted: #a39385;
+    --line: #3a3029;
+    --accent: #e08a4c;
+    --accent-fg: #1b130d;
+    --ok: #5cc27c;
+    --warn: #e3b354;
+    --danger: #e0685c;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px;
+}
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 16px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+button.ghost {
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+}
