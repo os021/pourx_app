@@ -1,4 +1,5 @@
 pub mod protocol;
+pub mod scale;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

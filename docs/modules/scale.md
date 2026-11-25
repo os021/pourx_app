@@ -1,0 +1,27 @@
+# Scale (`src-tauri/src/scale.rs`, `blec_link.rs`, `replay.rs`)
+
+Keeps the scale connected and forwards decoded readings to the app.
+
+`run(link, sink, clock)` loops forever over one *session*: **Scanning** → `link.find` (10 s
+scans, repeated until the scale is seen) → **Connecting** → `link.connect` → **Connected** →
+each `LinkEvent::Data` is decoded and sent to the sink as a `ReadingEvent` → on
+`LinkEvent::Disconnected` (or the link dropping its sender) **Disconnected**. Between sessions
+it waits the backoff. An error from `find` or `connect` becomes **Error { message }**, then the
+backoff, then a new session.
+
+- `ScaleLink` — how the scale is reached. `BlecLink` is real Bluetooth; `ReplayLink` plays
+  `tests/fixtures/capture.txt`.
+- `Sink` — where statuses and readings go. In the app, Tauri events; in tests, a recorder.
+- `Status` and `ReadingEvent` are exported to `src/lib/types/` by ts-rs.
+
+## Requirements
+
+- **SCL-1** Scans until a device named `POURX` is found, then connects and subscribes. A scan
+  that times out just scans again (status stays `Scanning`).
+- **SCL-2** Each valid notification becomes `ReadingEvent { t_ms, reading }`, where `t_ms` is
+  milliseconds since the app started (monotonic). Invalid ones are dropped and logged; the
+  connection stays up.
+- **SCL-3** After a disconnect: `Disconnected`, then back to scanning, forever. Backoff 1 s,
+  doubling to at most 10 s, reset after each successful connect.
+- **SCL-4** Bluetooth errors (adapter off, permission denied, connect failure) become
+  `Error { message }` and a retry; they never end the supervisor.
