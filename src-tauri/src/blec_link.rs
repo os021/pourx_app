@@ -4,8 +4,10 @@
 
 use std::time::Duration;
 
+use std::future::Future;
 use tauri_plugin_blec::OnDisconnectHandler;
-use tauri_plugin_blec::models::{BleDevice, ScanFilter};
+
+use tauri_plugin_blec::models::{AdapterState, BleDevice, ScanFilter};
 use tokio::sync::mpsc;
 use uuid::{Uuid, uuid};
 
@@ -29,6 +31,50 @@ pub fn pick_scale(devices: &[BleDevice]) -> Option<String> {
         .map(|d| d.address.clone())
 }
 
+pub const BLUETOOTH_OFF: &str = "Bluetooth is off";
+pub const BLUETOOTH_UNAVAILABLE: &str =
+    "Bluetooth is unavailable or not allowed. Check Settings › PourX › Bluetooth";
+
+/// How often, and how many times, to look at an adapter that reports `Unknown` before giving up.
+/// CoreBluetooth starts in `Unknown` for about 100 ms; iOS also reports a denied permission as
+/// `Unknown`.
+const STATE_POLL: Duration = Duration::from_millis(100);
+const STATE_POLLS: usize = 10;
+
+/// Waits until the adapter is on (SCL-4). Off → `BLUETOOTH_OFF`; still `Unknown` after about a
+/// second → `BLUETOOTH_UNAVAILABLE`. Without this, iOS scans silently find nothing forever.
+pub async fn adapter_ready<F, Fut>(mut state: F) -> Result<(), String>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = AdapterState>,
+{
+    for _ in 0..STATE_POLLS {
+        match state().await {
+            AdapterState::On => return Ok(()),
+            AdapterState::Off => return Err(BLUETOOTH_OFF.into()),
+            AdapterState::Unknown => tokio::time::sleep(STATE_POLL).await,
+        }
+    }
+    Err(BLUETOOTH_UNAVAILABLE.into())
+}
+
+/// Connects, then subscribes. If subscribing fails, runs `cleanup` (disconnect) before returning
+/// the error: a scale left connected stops advertising, and the next scan would never find it.
+pub async fn link_up<C, S, D, DFut>(connect: C, subscribe: S, cleanup: D) -> Result<(), String>
+where
+    C: Future<Output = Result<(), String>>,
+    S: Future<Output = Result<(), String>>,
+    D: FnOnce() -> DFut,
+    DFut: Future<Output = ()>,
+{
+    connect.await?;
+    if let Err(e) = subscribe.await {
+        cleanup().await;
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Bluetooth LE through `tauri-plugin-blec`'s global handler. The plugin must be registered
 /// before the supervisor starts.
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,12 +87,15 @@ fn err(e: impl std::fmt::Display) -> String {
 impl ScaleLink for BlecLink {
     async fn find(&self, timeout: Duration) -> Result<Option<String>, String> {
         let handler = tauri_plugin_blec::get_handler().map_err(err)?;
+        // Asks for permission on Android; always true elsewhere (iOS asks on first use, and a
+        // denial shows up as an `Unknown` adapter state below).
         if !tauri_plugin_blec::check_permissions(true)
             .await
             .map_err(err)?
         {
             return Err("Bluetooth permission denied".into());
         }
+        adapter_ready(|| handler.get_adapter_state()).await?;
         let (tx, mut rx) = mpsc::channel(8);
         let timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
         handler
@@ -77,22 +126,35 @@ impl ScaleLink for BlecLink {
     async fn connect(&self, address: &str, tx: mpsc::Sender<LinkEvent>) -> Result<(), String> {
         let handler = tauri_plugin_blec::get_handler().map_err(err)?;
         let on_lost = tx.clone();
-        handler
-            .connect(
-                address,
-                OnDisconnectHandler::from_async(move || async move {
-                    let _ = on_lost.send(LinkEvent::Disconnected).await;
-                }),
-                false,
-            )
-            .await
-            .map_err(err)?;
-        handler
-            .subscribe_to(address, WEIGHT, Some(SERVICE), move |data: Vec<u8>| {
-                let _ = tx.try_send(LinkEvent::Data(data));
-            })
-            .await
-            .map_err(err)?;
+        link_up(
+            async {
+                handler
+                    .connect(
+                        address,
+                        OnDisconnectHandler::from_async(move || async move {
+                            let _ = on_lost.send(LinkEvent::Disconnected).await;
+                        }),
+                        false,
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(err)
+            },
+            async {
+                handler
+                    .subscribe_to(address, WEIGHT, Some(SERVICE), move |data: Vec<u8>| {
+                        let _ = tx.try_send(LinkEvent::Data(data));
+                    })
+                    .await
+                    .map_err(err)
+            },
+            || async {
+                if let Err(e) = handler.disconnect_device(address).await {
+                    log::warn!("scale: disconnect after failed subscribe: {e}");
+                }
+            },
+        )
+        .await?;
         log::info!("scale: connected to {address}");
         Ok(())
     }
@@ -114,6 +176,81 @@ mod tests {
             rssi: None,
             tx_power_level: None,
         }
+    }
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Returns the given adapter states one by one (the last one repeats).
+    fn states(seq: Vec<AdapterState>) -> impl FnMut() -> std::future::Ready<AdapterState> {
+        let mut i = 0;
+        move || {
+            let s = seq[i.min(seq.len() - 1)].clone();
+            i += 1;
+            std::future::ready(s)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scl_4_bluetooth_off_is_error() {
+        let r = adapter_ready(states(vec![AdapterState::Off])).await;
+        assert_eq!(r, Err(BLUETOOTH_OFF.to_string()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scl_4_unknown_state_is_error() {
+        // iOS reports Unauthorized / Unsupported as Unknown.
+        let r = adapter_ready(states(vec![AdapterState::Unknown])).await;
+        assert_eq!(r, Err(BLUETOOTH_UNAVAILABLE.to_string()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scl_4_unknown_then_on_is_ready() {
+        // CoreBluetooth starts in Unknown for a moment before powering on.
+        let r = adapter_ready(states(vec![
+            AdapterState::Unknown,
+            AdapterState::Unknown,
+            AdapterState::On,
+        ]))
+        .await;
+        assert_eq!(r, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn scl_1_failed_subscribe_disconnects() {
+        let cleaned = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&cleaned);
+        let r = link_up(
+            async { Ok::<(), String>(()) },
+            async { Err::<(), String>("subscribe timed out".into()) },
+            || async move {
+                c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(r, Err("subscribe timed out".to_string()));
+        assert_eq!(cleaned.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn scl_1_link_up_ok_and_connect_error_need_no_cleanup() {
+        let cleaned = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&cleaned);
+        let ok = link_up(async { Ok(()) }, async { Ok(()) }, || async {
+            unreachable!()
+        })
+        .await;
+        assert_eq!(ok, Ok(()));
+        let r = link_up(
+            async { Err::<(), String>("connect failed".into()) },
+            async { panic!("subscribe must not run after a failed connect") },
+            || async move {
+                c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(r, Err("connect failed".to_string()));
+        assert_eq!(cleaned.load(Ordering::SeqCst), 0);
     }
 
     #[test]

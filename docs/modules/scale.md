@@ -30,12 +30,16 @@ backoff, then a new session.
 
 ## Bluetooth (`blec_link.rs`)
 
-- `find`: asks for Bluetooth permission (`check_permissions(true)`; `false` →
-  `"Bluetooth permission denied"`), scans with `ScanFilter::Service(0x181d)` (the scale
-  advertises the standard Weight Scale service) and returns the first device named `POURX`
-  (`pick_scale`), then stops the scan.
-- `connect`: connects with a disconnect handler that sends `LinkEvent::Disconnected`, then
-  subscribes to `ae810003` in service `ae811822…`. Never writes to the scale.
+- `find`: calls `check_permissions(true)` (asks on Android; always true on Linux and iOS),
+  then waits for the adapter to be on (`adapter_ready`): `Off` → `"Bluetooth is off"`; still
+  `Unknown` after about 1 s → `"Bluetooth is unavailable or not allowed…"`. iOS reports a denied
+  permission as `Unknown`, and without this check its scans would silently find nothing forever.
+  Then it scans with `ScanFilter::Service(0x181d)` (the scale advertises the standard Weight
+  Scale service), returns the first device named `POURX` (`pick_scale`), and stops the scan.
+- `connect` (`link_up`): connects with a disconnect handler that sends
+  `LinkEvent::Disconnected`, then subscribes to `ae810003` in service `ae811822…`. If the
+  subscribe fails it disconnects before returning the error: a scale left connected stops
+  advertising, and the next scan would never find it. Never writes to the scale.
 
 ## Tauri wiring (`lib.rs`)
 
