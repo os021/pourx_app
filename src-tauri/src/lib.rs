@@ -1,9 +1,77 @@
+//! Tauri wiring: registers the Bluetooth plugin, starts the scale supervisor, and forwards its
+//! statuses and readings to the frontend as events. No logic beyond wiring.
+
+pub mod blec_link;
 pub mod protocol;
+pub mod replay;
 pub mod scale;
+
+use std::sync::{Arc, Mutex};
+
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use scale::{ReadingEvent, Sink, Status};
+
+pub const EVENT_STATUS: &str = "scale://status";
+pub const EVENT_READING: &str = "scale://reading";
+
+/// The last status, so a reloaded frontend can catch up.
+#[derive(Clone)]
+struct LastStatus(Arc<Mutex<Status>>);
+
+struct TauriSink {
+    app: AppHandle,
+    last: LastStatus,
+}
+
+impl Sink for TauriSink {
+    fn status(&self, s: Status) {
+        log::info!("scale: {s:?}");
+        *self.last.0.lock().unwrap_or_else(|p| p.into_inner()) = s.clone();
+        let _ = self.app.emit(EVENT_STATUS, s);
+    }
+
+    fn reading(&self, r: ReadingEvent) {
+        log::debug!("scale: {:>7.1} g {:?}", r.reading.weight_g, r.reading.trend);
+        let _ = self.app.emit(EVENT_READING, r);
+    }
+}
+
+#[tauri::command]
+fn get_status(last: State<'_, LastStatus>) -> Status {
+    last.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
+    let fake = std::env::var("POURX_FAKE_SCALE").is_ok_and(|v| v == "1");
+
+    let mut builder = tauri::Builder::default();
+    if !fake {
+        builder = builder.plugin(tauri_plugin_blec::init());
+    }
+    builder
+        .setup(move |app| {
+            let last = LastStatus(Arc::new(Mutex::new(Status::Scanning)));
+            app.manage(last.clone());
+            let sink = TauriSink {
+                app: app.handle().clone(),
+                last,
+            };
+            let clock = tokio::time::Instant::now();
+            tauri::async_runtime::spawn(async move {
+                if fake {
+                    log::info!("scale: POURX_FAKE_SCALE=1, replaying the capture");
+                    scale::run(replay::ReplayLink::bundled(), sink, clock).await
+                } else {
+                    scale::run(blec_link::BlecLink, sink, clock).await
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![get_status])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

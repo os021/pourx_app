@@ -25,3 +25,20 @@ backoff, then a new session.
   doubling to at most 10 s, reset after each successful connect.
 - **SCL-4** Bluetooth errors (adapter off, permission denied, connect failure) become
   `Error { message }` and a retry; they never end the supervisor.
+- **SCL-5** `POURX_FAKE_SCALE=1` replays the bundled capture at its recorded timing, looping
+  (3 s gap), instead of using Bluetooth. The Bluetooth plugin is not registered in that mode.
+
+## Bluetooth (`blec_link.rs`)
+
+- `find`: asks for Bluetooth permission (`check_permissions(true)`; `false` →
+  `"Bluetooth permission denied"`), scans with `ScanFilter::Service(0x181d)` (the scale
+  advertises the standard Weight Scale service) and returns the first device named `POURX`
+  (`pick_scale`), then stops the scan.
+- `connect`: connects with a disconnect handler that sends `LinkEvent::Disconnected`, then
+  subscribes to `ae810003` in service `ae811822…`. Never writes to the scale.
+
+## Tauri wiring (`lib.rs`)
+
+- Events: `scale://status` (payload `Status`) and `scale://reading` (payload `ReadingEvent`).
+- Command: `get_status() -> Status`, the last status sent.
+- Logging: `env_logger`, default `info`; `RUST_LOG=pourx=debug` logs every reading.
