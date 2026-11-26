@@ -5,21 +5,27 @@ Decodes the notification the PourX Oura (PX0001) sends on characteristic
 about 5 times a second. Decoded from `docs/protocol/capture-2026-11-25.txt`, where an
 iPhone 15 in a case read 182.0 g.
 
-| Byte | Meaning |
-|---|---|
-| 0 | `ff` plain scale, `00` smart mode → `smart_mode` |
-| 1 | `00` steady, `10` rising, `20` falling, anything else `unknown` → `trend` |
-| 2–4 | `ff ff ff` in plain mode, `00 00 00` in smart mode; meaning unknown, ignored |
-| 5–7 | Weight, signed 24-bit little-endian, 0.1 g units → `weight_g` |
+| Byte | Plain mode | Light-guide mode |
+|---|---|---|
+| 0 | `ff` | high nibble = stage (0-based), low nibble = step: `0` ready, `9` pour, `2` wait, `4` done → `guide.stage`, `guide.step` |
+| 1 | high nibble = trend: `0` steady, `1` rising, `2` falling, else `unknown` → `trend` | same, plus low nibble = pace: `0` ok, `1` faster (blinking green), `2` slower (pulsing green) → `guide.pace` |
+| 2–4 | `ff ff ff` | the scale's brew timer, unsigned 24-bit LE, 0.1 s → `guide.timer_ms`; starts at the first pour, freezes at done |
+| 5–7 | weight, signed 24-bit little-endian, 0.1 g → `weight_g` | same (the scale tares itself when the cup is placed) |
+
+Light-guide captures: `docs/protocol/capture-2026-11-2*-lgm-*.txt`. See `docs/light-guide.md`
+for the Balanced recipe and the step sequence.
 
 ## Requirements
 
 - **PRO-1** An 8-byte notification decodes to `Reading { weight_g, trend, smart_mode }`.
 - **PRO-2** Weight is signed: `e5 fa ff` → −130.7 g; `1c 07 00` → 182.0 g.
 - **PRO-3** A payload that is not exactly 8 bytes is `DecodeError::Length(n)`, never a panic.
-- **PRO-4** Unknown trend bytes (`30` was seen once) decode as `Trend::Unknown`.
+- **PRO-4** Unknown trend nibbles (`3` was seen once) decode as `Trend::Unknown`.
+- **LG-1** Byte 0 ≠ `ff` → `guide: Some(Guide { stage, step, timer_ms, pace })`; `ff` → `None`.
+  Unknown step or pace nibbles → `Unknown`. `smart_mode` = `guide.is_some()`.
+- **LG-2** Trend is the high nibble of byte 1 in both modes.
 
-`Reading` and `Trend` are exported to `src/lib/types/` by ts-rs.
+`Reading`, `Trend`, `Guide`, `GuideStep` and `Pace` are exported to `src/lib/types/` by ts-rs.
 
 ## Not yet known
 

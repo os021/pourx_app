@@ -11,7 +11,7 @@ function setup() {
   };
   const read = (t: number, weight_g: number, trend: Trend = "steady") => {
     at(t);
-    brew.onReading({ t_ms: t, reading: { weight_g, trend, smart_mode: false } });
+    brew.onReading({ t_ms: t, reading: { weight_g, trend, smart_mode: false, guide: null } });
   };
   brew.onStatus({ state: "connected" });
   return { brew, at, read };
