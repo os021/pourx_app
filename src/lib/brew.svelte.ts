@@ -42,7 +42,8 @@ export class Brew {
   progress = $derived(this.netG === null ? null : progress(this.netG, this.target));
   /** In light-guide mode the scale has tared itself and its targets are on its own zero. */
   shownG = $derived(this.guide ? this.rawG : this.netG);
-  shownTimerMs = $derived(this.guide ? this.guide.timer_ms : this.elapsedMs);
+  /** The app's timer in both modes; in light-guide mode it starts with the scale's first pour. */
+  shownTimerMs = $derived(this.elapsedMs);
   view = $derived(
     this.guide && this.rawG !== null
       ? guideView(this.guide, this.rawG, this.recipes[this.settings!.recipe], this.waitStartMs)
@@ -75,7 +76,7 @@ export class Brew {
     const { weight_g, trend } = e.reading;
     this.rawG = weight_g;
     const g = net(weight_g, this.offset);
-    this.#onGuide(e.reading.guide, weight_g);
+    this.#onGuide(e.reading.guide, weight_g, t);
 
     if (!this.guide && shouldAutoStart(this.settings!.autoStart, this.timer, g, trend)) {
       this.timer = start(this.timer, t);
@@ -86,15 +87,14 @@ export class Brew {
     this.flow = flowRate(this.#recent, t);
     this.elapsedMs = elapsedMs(this.timer, t);
 
-    const graphing = this.guide ? this.guide.step === "pour" || this.guide.step === "wait" : this.timer.running;
-    if (graphing && this.flow !== null) {
+    if (this.timer.running && this.flow !== null) {
       this.graph.push({ elapsedMs: this.shownTimerMs, flow: this.flow });
       if (this.graph.length > GRAPH_MAX_POINTS) this.graph.splice(0, this.graph.length - GRAPH_MAX_POINTS);
     }
   }
 
   /** Tracks the light guide, learns the recipe, and saves it when the brew is done (LG-4). */
-  #onGuide(guide: Guide | null, weightG: number) {
+  #onGuide(guide: Guide | null, weightG: number, t: number) {
     const prev = this.guide;
     this.guide = guide;
     if (!guide) {
@@ -102,8 +102,15 @@ export class Brew {
       return;
     }
     if (guide.step === "ready" && prev?.step !== "ready") {
+      // A new light-guide brew: start from 0:00.
       this.#savedThisBrew = false;
-      this.graph = [];
+      this.reset();
+    }
+    // The app's timer starts with the scale's first pour (LG-7) and runs on after the scale's
+    // done, through the drawdown, until Stop.
+    const firstPour = prev?.step === "ready" && guide.step === "pour" && guide.stage === 0;
+    if (firstPour && this.settings!.autoStart && !this.timer.running && this.timer.accumulatedMs === 0) {
+      this.timer = start(this.timer, t);
     }
     if (guide.step === "wait" && (prev?.step !== "wait" || prev.stage !== guide.stage)) {
       // Count down only from a switch the app saw itself; otherwise just say "Wait".

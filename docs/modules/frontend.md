@@ -70,11 +70,11 @@ notch, follows the system light/dark setting.
 ## Light-guide mode (`docs/light-guide.md`)
 
 While readings carry `guide` (the scale is in light-guide mode), `Brew.guide` is set and the
-screen switches: the weight card shows the scale's weight (`shownG`, the scale tared itself)
-and the scale's timer (`shownTimerMs`); `GuidePanel` shows the instruction, pace hint, stage,
-progress toward the recipe's final target and the recipe selector (1 Strong, 2 Balanced,
-3 Sour, as numbered on the scale); the flow graph runs on the scale's timer. The app's tare,
-timer controls, auto-start and ratio panel are hidden. A plain-mode reading switches back.
+screen switches: the weight card shows the scale's weight (`shownG`, the scale tared itself);
+`GuidePanel` replaces the ratio panel and shows the instruction, pace hint, stage, progress
+toward the recipe's final target and the recipe selector (1 Strong, 2 Balanced, 3 Sour, as
+numbered on the scale). The app's tare is hidden. Start/Stop/Reset and the auto-start
+checkbox stay (owner's request, 2026-11-26). A plain-mode reading switches back.
 
 - **LG-3** Built-in Balanced: pour 40 g, wait 30 s, pour 180 g, wait 5 s, pour 300 g.
 - **LG-4** `Learner` turns light switches into steps: a pour target is the smallest multiple of
@@ -89,5 +89,9 @@ timer controls, auto-start and ratio panel are hidden. A plain-mode reading swit
 - **LG-6** Texts: "Start pouring", "Pour to {t} g" / "Pour (target not known yet)",
   "Wait m:ss" counting down / "Wait", "Done", "Follow the light"; pace "Pour faster" /
   "Slow down" while pouring; "Stage n of N" (N only for a known recipe).
-- **LG-7** Guide-mode readings never auto-start the app's timer. A disconnect keeps the guide.
+- **LG-7** In light-guide mode the app's timer (with auto-start on) starts on the scale's
+  ready → first-pour switch and keeps running after the scale's done, through the drawdown,
+  until Stop — so Stop gives the total brew time. A new ready (next brew) resets the timer and
+  graph. The plain-mode auto-start rule (BRW-4) does not apply to guide readings. A disconnect
+  keeps the guide.
 - The selected recipe is part of `Settings` (`recipe`, default `balanced`).

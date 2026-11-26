@@ -33,9 +33,9 @@
   <WeightDisplay {brew} />
   {#if brew.guide}
     <GuidePanel {brew} />
-    <FlowGraph {brew} />
   {:else}
-  <RatioPanel {brew} />
+    <RatioPanel {brew} />
+  {/if}
   <FlowGraph {brew} />
   <div class="controls">
     <button class="primary" onclick={() => brew.startStop()}>
@@ -51,7 +51,6 @@
     />
     Start the timer when I start pouring
   </label>
-  {/if}
 </main>
 
 <style>

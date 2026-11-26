@@ -11,7 +11,7 @@
   </div>
   <div class="row">
     <div>
-      <span class="label">{brew.guide ? "Scale timer" : "Time"}</span>
+      <span class="label">Time</span>
       <span class="num">{formatTime(brew.shownTimerMs)}</span>
     </div>
     <div>

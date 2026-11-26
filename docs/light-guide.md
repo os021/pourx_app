@@ -14,7 +14,8 @@ shows the scale's own timer, and shows targets that match the lights.
 - Decode the light-guide state from the notification (listen-only; nothing is written).
 - Show the current stage and step: "Stage 2 of 3 — Pour to 180 g", "Wait 0:24", "Done".
 - Show the scale's pace hint: "Pour faster" (blinking green), "Slow down" (pulsing green).
-- Use the scale's brew timer instead of the app's timer.
+- The app's timer starts with the scale's first pour and runs until Stop (includes the
+  drawdown after the scale's done); Start/Stop/Reset stay visible (owner's request).
 - Progress toward the recipe's final target.
 - Recipe selector Sour / Balanced / Strong in the app, remembered between brews.
 - Balanced is pre-filled; Sour and Strong are learned by watching one brew, then remembered.

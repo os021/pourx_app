@@ -152,16 +152,59 @@ function replay(brew: ReturnType<typeof createBrew>, file: string, clock: { t: n
   }
 }
 
-test("lg_7_guide_mode_does_not_autostart_app_timer", () => {
+test("lg_7_guide_mode_starts_app_timer_at_first_pour", () => {
   const clock = { t: 0 };
   const brew = createBrew(null, () => clock.t);
   brew.onStatus({ state: "connected" });
-  replay(brew, COMPLETE, clock);
-  expect(brew.timer.running).toBe(false);
+  const all = loadCapture(COMPLETE);
+  const firstPour = all.findIndex((r) => r.guide?.step === "pour");
+  for (const [i, r] of all.entries()) {
+    clock.t += 200;
+    brew.onReading({ t_ms: clock.t, reading: { weight_g: r.weightG, trend: r.trend, smart_mode: true, guide: r.guide } });
+    if (i === firstPour - 1) expect(brew.timer.running).toBe(false); // still white: not started
+  }
   expect(brew.guide?.step).toBe("done");
   expect(brew.view?.title).toBe("Done");
-  expect(brew.shownTimerMs).toBe(131_100); // the scale's timer, frozen at done
+  // Still running after the scale's done: the coffee is still dripping through.
+  expect(brew.timer.running).toBe(true);
+  expect(brew.shownTimerMs).toBe((all.length - 1 - firstPour) * 200); // reading i arrives at (i + 1) × 200 ms
   expect(brew.shownG).toBe(304.4);
+});
+
+test("lg_7_stop_in_guide_mode", () => {
+  const clock = { t: 0 };
+  const brew = createBrew(null, () => clock.t);
+  replay(brew, COMPLETE, clock);
+  clock.t += 30_000; // drawdown
+  brew.startStop();
+  expect(brew.timer.running).toBe(false);
+  const total = brew.shownTimerMs;
+  clock.t += 10_000;
+  brew.tick();
+  expect(brew.shownTimerMs).toBe(total);
+});
+
+test("lg_7_guide_autostart_off", () => {
+  const clock = { t: 0 };
+  const brew = createBrew(null, () => clock.t);
+  brew.setAutoStart(false);
+  replay(brew, COMPLETE, clock);
+  expect(brew.timer.running).toBe(false);
+  expect(brew.shownTimerMs).toBe(0);
+});
+
+test("lg_7_new_guide_brew_resets_timer", () => {
+  const clock = { t: 0 };
+  const brew = createBrew(null, () => clock.t);
+  replay(brew, COMPLETE, clock);
+  brew.startStop(); // stopped with time on the clock
+  expect(brew.shownTimerMs).toBeGreaterThan(0);
+  clock.t += 200;
+  brew.onReading({ t_ms: clock.t, reading: { weight_g: 0, trend: "steady", smart_mode: true, guide: guided(0, "ready", 0) } });
+  expect(brew.shownTimerMs).toBe(0);
+  expect(brew.graph).toEqual([]);
+  replay(brew, COMPLETE, clock); // and the next brew starts it again
+  expect(brew.timer.running).toBe(true);
 });
 
 test("lg_4_learned_recipe_saved_on_done", () => {
