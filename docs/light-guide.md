@@ -55,9 +55,10 @@ not `ff`. `Guide { stage: u8, step: GuideStep, timer_ms: u32, pace: Pace }`;
 - `recipes.ts` (pure): `Recipe = { name, steps: Step[] }`, `Step = { kind: "pour", targetG } |
   { kind: "wait", seconds }`. Built-in Balanced. `learn(prev, curr)` turns observed switches into
   steps: a pour target is the smallest multiple of 5 g ≥ the last reading before the switch; a
-  wait is the scale-timer difference rounded to the nearest second. Learned recipes are stored
-  per name (`pourx.recipes`); a learned value replaces the stored one only after a complete brew
-  (reached Done).
+  wait is the scale-timer difference rounded to the nearest second. Only a brew seen from ready
+  to done with every switch in order, no unknown step and no disconnect is learned. Only
+  recipes with unknown targets are learned, once (Balanced never); "Forget" undoes it. Learned
+  recipes are stored per name (`pourx.recipes`).
 - `guide.ts` (pure): from the current `Guide`, the raw weight and the selected recipe →
   `{ title, detail, stageOf, target, progress, waitLeftS }`. Step index = `stage * 2` for pour,
   `stage * 2 - 1` for wait (stage 0 pour is step 0). Unknown targets → "target not known yet".

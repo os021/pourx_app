@@ -206,3 +206,64 @@ test("lg_7_disconnect_keeps_guide", () => {
   expect(brew.view?.title).toBe("Pour to 40 g");
   void read;
 });
+
+test("lg_4_never_overwrites_balanced", () => {
+  const storage = new MemoryStorage();
+  const clock = { t: 0 };
+  const brew = createBrew(storage, () => clock.t); // default selection: balanced
+  // The scale actually ran another recipe: same shape, other targets.
+  for (const r of loadCapture(COMPLETE)) {
+    clock.t += 200;
+    const w = r.guide && r.guide.stage === 2 && r.guide.step !== "done" ? r.weightG - 20 : r.weightG;
+    brew.onReading({ t_ms: clock.t, reading: { weight_g: w, trend: r.trend, smart_mode: true, guide: r.guide } });
+  }
+  expect(brew.recipes.balanced).toEqual(BUILT_IN.balanced);
+  expect(loadRecipes(storage).balanced).toEqual(BUILT_IN.balanced);
+});
+
+test("lg_4_learned_once_then_kept_until_forgotten", () => {
+  const storage = new MemoryStorage();
+  const clock = { t: 0 };
+  const brew = createBrew(storage, () => clock.t);
+  brew.setRecipe("sour");
+  replay(brew, COMPLETE, clock);
+  const learned = structuredClone(brew.recipes.sour.steps);
+  // A second, sloppier brew does not drift the learned targets.
+  for (const r of loadCapture(COMPLETE)) {
+    clock.t += 200;
+    const w = r.guide?.step === "pour" ? r.weightG - 12 : r.weightG;
+    brew.onReading({ t_ms: clock.t, reading: { weight_g: w, trend: r.trend, smart_mode: true, guide: r.guide } });
+  }
+  expect(brew.recipes.sour.steps).toEqual(learned);
+  brew.forgetRecipe("sour");
+  expect(brew.recipes.sour.steps).toEqual([]);
+  expect(loadRecipes(storage).sour.steps).toEqual([]);
+});
+
+test("lg_4_disconnect_mid_brew_not_saved", () => {
+  const storage = new MemoryStorage();
+  const clock = { t: 0 };
+  const brew = createBrew(storage, () => clock.t);
+  brew.setRecipe("strong");
+  const all = loadCapture(COMPLETE);
+  const mid = all.findIndex((r) => r.guide?.stage === 1 && r.guide.step === "pour") + 10;
+  all.forEach((r, i) => {
+    if (i === mid) {
+      brew.onStatus({ state: "disconnected" });
+      brew.onStatus({ state: "connected" });
+    }
+    clock.t += 200;
+    brew.onReading({ t_ms: clock.t, reading: { weight_g: r.weightG, trend: r.trend, smart_mode: true, guide: r.guide } });
+  });
+  expect(loadRecipes(storage).strong.steps).toEqual([]);
+});
+
+test("lg_6_join_mid_wait_shows_plain_wait", () => {
+  const { brew } = setup();
+  brew.onReading({ t_ms: 0, reading: { weight_g: 51.5, trend: "steady", smart_mode: true, guide: guided(1, "wait", 12) } });
+  expect(brew.view?.title).toBe("Wait"); // the start of the wait was not seen
+  brew.onReading({ t_ms: 200, reading: { weight_g: 51.5, trend: "steady", smart_mode: true, guide: guided(1, "pour", 30.4) } });
+  brew.onReading({ t_ms: 400, reading: { weight_g: 180.3, trend: "rising", smart_mode: true, guide: guided(2, "wait", 40) } });
+  brew.onReading({ t_ms: 600, reading: { weight_g: 182, trend: "steady", smart_mode: true, guide: guided(2, "wait", 42) } });
+  expect(brew.view?.title).toBe("Wait 0:03");
+});

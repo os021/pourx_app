@@ -79,8 +79,12 @@ timer controls, auto-start and ratio panel are hidden. A plain-mode reading swit
 - **LG-3** Built-in Balanced: pour 40 g, wait 30 s, pour 180 g, wait 5 s, pour 300 g.
 - **LG-4** `Learner` turns light switches into steps: a pour target is the smallest multiple of
   5 g at or above the last reading before the switch; a wait is the scale-timer difference in
-  whole seconds. The recipe selected in the app is saved only when the brew reaches done, and
-  replaces the stored one by name. Leaving light-guide mode or a new "ready" forgets the brew.
+  whole seconds. A brew is learned only if it was seen from ready to done with every switch in
+  order (ready→pour 0, pour s→wait/done s+1, wait s→pour s), no unknown step, no disconnect in
+  between, and no missing value. Only recipes whose targets are unknown (Sour, Strong) are
+  learned, once; Balanced is built in and never stored or overwritten. "Forget" clears a
+  learned recipe so the next complete brew learns it again.
+- The wait countdown runs only when the app saw the pour→wait switch itself; otherwise "Wait".
 - **LG-5** Step index: pour at stage s → 2s, wait at stage s → 2s − 1, done → past the end.
 - **LG-6** Texts: "Start pouring", "Pour to {t} g" / "Pour (target not known yet)",
   "Wait m:ss" counting down / "Wait", "Done", "Follow the light"; pace "Pour faster" /

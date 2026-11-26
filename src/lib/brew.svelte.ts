@@ -6,7 +6,7 @@
 import { shouldAutoStart } from "./autostart";
 import { flowRate, FLOW_WINDOW_MS, type Sample } from "./flow";
 import { guideView } from "./guide";
-import { Learner, loadRecipes, saveRecipe, type RecipeName } from "./recipes";
+import { BUILT_IN, forgetRecipe, Learner, loadRecipes, saveRecipe, type RecipeName } from "./recipes";
 import { progress, targetWater } from "./ratio";
 import { load, save, type Settings } from "./settings";
 import { net } from "./tare";
@@ -65,6 +65,8 @@ export class Brew {
 
   onStatus(s: Status) {
     this.status = s;
+    // Readings may be missed while not connected: the current brew can no longer be learned.
+    if (s.state !== "connected") this.#learner.invalidate();
   }
 
   onReading(e: ReadingEvent) {
@@ -104,11 +106,15 @@ export class Brew {
       this.graph = [];
     }
     if (guide.step === "wait" && (prev?.step !== "wait" || prev.stage !== guide.stage)) {
-      this.waitStartMs = guide.timer_ms;
+      // Count down only from a switch the app saw itself; otherwise just say "Wait".
+      const sawStart = prev?.step === "pour" && prev.stage + 1 === guide.stage;
+      this.waitStartMs = sawStart ? guide.timer_ms : null;
     }
     this.#learner.observe(guide, weightG);
-    if (guide.step === "done" && !this.#savedThisBrew) {
-      const learned = this.#learner.result(this.settings!.recipe);
+    const name = this.settings!.recipe;
+    // Only recipes whose targets are still unknown are learned; known ones never drift.
+    if (guide.step === "done" && !this.#savedThisBrew && this.recipes[name].steps.length === 0) {
+      const learned = this.#learner.result(name);
       if (learned) {
         saveRecipe(this.#storage, learned);
         this.recipes = { ...this.recipes, [learned.name]: learned };
@@ -119,6 +125,12 @@ export class Brew {
 
   setRecipe(recipe: RecipeName) {
     this.#update({ recipe });
+  }
+
+  /** Forgets a learned recipe (e.g. learned under the wrong selection). */
+  forgetRecipe(name: RecipeName) {
+    forgetRecipe(this.#storage, name);
+    this.recipes = { ...this.recipes, [name]: structuredClone(BUILT_IN[name]) };
   }
 
   /** Refreshes the clock and lets the flow fade out when readings stop. */

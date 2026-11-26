@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { BUILT_IN, Learner, loadRecipes, saveRecipe, targetFrom, type Recipe } from "../src/lib/recipes";
+import { BUILT_IN, forgetRecipe, Learner, loadRecipes, saveRecipe, targetFrom, type Recipe } from "../src/lib/recipes";
 import { COMPLETE, loadCapture, STOPPED_IN_STAGE_2, STOPPED_IN_STAGE_3 } from "./fixtures";
 
 const BALANCED_STEPS = [
@@ -74,4 +74,55 @@ test("lg_4_storage", () => {
   expect(loadRecipes(throwing)).toEqual(BUILT_IN);
   const throwingSet = { getItem: () => null, setItem: () => { throw new Error("full"); } } as unknown as Storage;
   expect(() => saveRecipe(throwingSet, sour)).not.toThrow();
+});
+
+/** Feeds capture readings to a fresh learner. */
+function learnFromReadings(readings: ReturnType<typeof loadCapture>): Recipe | null {
+  const learner = new Learner();
+  for (const r of readings) if (r.guide) learner.observe(r.guide, r.weightG);
+  return learner.result("sour");
+}
+
+const b0 = (r: ReturnType<typeof loadCapture>[number]) => (r.guide ? (r.guide.stage << 4) | ({ ready: 0, pour: 9, wait: 2, done: 4, unknown: 7 } as const)[r.guide.step] : 0xff);
+
+test("lg_4_join_mid_brew_not_saved", () => {
+  const all = loadCapture(COMPLETE);
+  const from = all.findIndex((r) => b0(r) === 0x19); // app connects during the stage-2 pour
+  expect(learnFromReadings(all.slice(from))).toBeNull();
+});
+
+test("lg_4_gap_across_switch_not_saved", () => {
+  // A Bluetooth gap swallowed the whole bloom wait: pour 0 is followed directly by pour 1.
+  expect(learnFromReadings(loadCapture(COMPLETE).filter((r) => b0(r) !== 0x12))).toBeNull();
+});
+
+test("lg_4_unknown_step_not_saved", () => {
+  const all = loadCapture(COMPLETE);
+  const i = all.findIndex((r) => b0(r) === 0x19);
+  const stir = { ...all[i], guide: { ...all[i].guide!, step: "unknown" as const } };
+  expect(learnFromReadings([...all.slice(0, i), stir, ...all.slice(i)])).toBeNull();
+});
+
+test("lg_4_invalidate", () => {
+  const learner = new Learner();
+  const all = loadCapture(COMPLETE);
+  const mid = all.findIndex((r) => b0(r) === 0x19) + 10; // during the stage-2 pour
+  all.forEach((r, i) => {
+    if (i === mid) learner.invalidate(); // e.g. the scale disconnected mid-brew
+    if (r.guide) learner.observe(r.guide, r.weightG);
+  });
+  expect(learner.result("sour")).toBeNull();
+});
+
+test("lg_4_balanced_is_always_built_in", () => {
+  const s = new MemoryStorage();
+  s.setItem("pourx.recipes", JSON.stringify({ balanced: { name: "balanced", steps: [{ kind: "pour", targetG: 99 }] } }));
+  expect(loadRecipes(s).balanced).toEqual(BUILT_IN.balanced);
+});
+
+test("lg_4_forget", () => {
+  const s = new MemoryStorage();
+  saveRecipe(s, { name: "sour", steps: [{ kind: "pour", targetG: 50 }] });
+  forgetRecipe(s, "sour");
+  expect(loadRecipes(s).sour).toEqual(BUILT_IN.sour);
 });

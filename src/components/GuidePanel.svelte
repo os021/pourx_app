@@ -11,7 +11,9 @@
   const view = $derived(brew.view);
   const step = $derived(brew.guide?.step);
   const bar = $derived(Math.min(1, view?.progress ?? 0));
-  const known = $derived(brew.recipes[brew.settings!.recipe].steps.length > 0);
+  const name = $derived(brew.settings!.recipe);
+  const known = $derived(brew.recipes[name].steps.length > 0);
+  const learned = $derived(known && name !== "balanced");
 </script>
 
 <section class="card guide" data-step={step}>
@@ -40,7 +42,10 @@
     {/each}
   </div>
   <p class="hint">
-    {#if known}
+    {#if learned}
+      Targets learned from your brew.
+      <button class="ghost forget" onclick={() => brew.forgetRecipe(name)}>Forget</button>
+    {:else if known}
       Pick the same recipe as on the scale.
     {:else}
       Targets for this recipe are learned during your first complete brew with it.
@@ -117,6 +122,11 @@
     border-color: var(--accent);
     color: var(--accent-fg);
     font-weight: 600;
+  }
+  .forget {
+    padding: 2px 6px;
+    font-size: 0.85rem;
+    text-decoration: underline;
   }
   .hint {
     margin: 8px 0 0;
