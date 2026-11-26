@@ -3,7 +3,12 @@
 Source: static analysis of the discontinued PourX Android app (`com.abilliant.pourxapp`, Unity
 IL2CPP, signer `O=friendtrol`, cert SHA-256 `65:9C:3C:C8:…:DC:3C`) with Il2CppDumper and
 llvm-objdump, for interoperability. The app was only read, never installed or run. **Nothing in
-this file has been sent to the scale yet** — every command below is unverified on hardware.
+this file had been sent to the scale before 2026-11-26**; verified commands are marked ✅.
+
+## Replies (verified 2026-11-26)
+
+Replies arrive as notifications on CTL: `60 <command> <status> <echo…>`, status `00` = OK.
+Example: `0c 06 00` → `60 0c 00 06 00 ff` (brightness byte `ff`).
 
 ## Characteristics (service `AE811822-15A2-414B-9F8F-8097CC3870B6`)
 
@@ -24,12 +29,12 @@ command the app subscribes to CTL notifications and waits 200 ms; it retries if 
 | `0c 04 03` + name | device name (`OnDeviceNameChange`) |
 | `0c 05 03 32 01 20 45 41 53 59 20` | guide tolerance **Easy** (`SendOrder(0)`; ends in ASCII `"EASY "`, the display text) |
 | `0c 05 03 20 01 20 50 72 ef 20 20` | guide tolerance **Pro** (`SendOrder(1)`) |
-| `0c 06 03` + 1 byte | light-ring brightness (`SetLight`); levels seen: `20 45 6a 8f d9 ff` (steps of 37) |
+| `0c 06 03` + 1 byte | ✅ light-ring brightness (`SetLight`); levels `20 45 6a 8f d9 ff`. Tested: `ff` → `20` → `ff`, each acknowledged `60 0c 00 06 03 <level>` |
 | `0e 32` / `0e c8` | weight notification interval 50 ms / 200 ms ("setting timescope 50ms") |
 | `0f 02 01 00 02 00 00 00 04 05` | "no guide": the app guides instead of the scale (`SendNoGuideState`, `BrewingPage1.SetConnectState`) |
 | `0f 01 04 01 02 01 00 02 00 00 00 04 05` | sent when the app leaves its guided brewing page (`BrewingGuidePage.LeavePage`) — probably returns guiding to the scale |
 | `07 00 <slot> 00 00` | read which recipe is in slot 1–3 (sent at connect; the app skips uploading unchanged slots) |
-| `0c <setting> 00` | **read** a setting; the reply carries the value at byte 5. `03` volume, `06` brightness, `07` auto power-off |
+| `0c <setting> 00` | ✅ (brightness) **read** a setting; the reply carries the value at byte 5. `03` volume, `06` brightness, `07` auto power-off |
 
 Settings follow `0c <setting> <op> [value…]` with op `00` = read, `03` = write. Brightness levels
 0–5 are the bytes `20 45 6a 8f d9 ff` (the manual's 6 levels); reading maps a byte to the first
@@ -72,7 +77,7 @@ Calibration (`CalibrationPage`) also writes to CTL — deliberately **not** deco
 | 5–7 | time × 10 | unsigned 24-bit LE, 0.1 s |
 | 8–10 | weight × 10 | unsigned 24-bit LE, 0.1 g |
 
-Still unknown: the meaning of the reply's first byte, and the exact structure of the `0f …`
+Still unknown: the exact structure of the `0f …`
 guide-state commands (replayed as-is).
 
 ## Built-in recipes (archived pourxlab.com/pourx-recipes, 2020-11-29)
