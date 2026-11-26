@@ -28,8 +28,32 @@ command the app subscribes to CTL notifications and waits 200 ms; it retries if 
 | `0e 32` / `0e c8` | weight notification interval 50 ms / 200 ms ("setting timescope 50ms") |
 | `0f 02 01 00 02 00 00 00 04 05` | "no guide": the app guides instead of the scale (`SendNoGuideState`, `BrewingPage1.SetConnectState`) |
 | `0f 01 04 01 02 01 00 02 00 00 00 04 05` | sent when the app leaves its guided brewing page (`BrewingGuidePage.LeavePage`) — probably returns guiding to the scale |
-| `06` | first step of a recipe upload (after `0e 32`); reply checked for `06` |
-| `01 ?? <slot>` | next step of a recipe upload; slot index — **not fully decoded** |
+| `07 00 <slot> 00 00` | read which recipe is in slot 1–3 (sent at connect; the app skips uploading unchanged slots) |
+| `0c <setting> 00` | **read** a setting; the reply carries the value at byte 5. `03` volume, `06` brightness, `07` auto power-off |
+
+Settings follow `0c <setting> <op> [value…]` with op `00` = read, `03` = write. Brightness levels
+0–5 are the bytes `20 45 6a 8f d9 ff` (the manual's 6 levels); reading maps a byte to the first
+level it is ≤ to.
+
+## Recipe upload
+
+Slots `1`–`3` are the scale's three star recipes; slot `0` is a temporary "brew now" slot the app
+used when starting a brew from the phone (`BrewingGuidePage.UploadRecipeToScaler`, which then
+sends `0f 01 04 01 01 01 00 01 00 00 01 03 01`). Each step waits for a reply on CTL:
+
+1. CTL `0e 32` — readings every 50 ms during the upload
+2. CTL `06` — reply must have byte 1 = `06`, byte 2 = `00`
+3. CTL `01 00 <slot>` — reply byte 1 = `01`, byte 2 = `00`
+4. PKG `00 00 10` + the recipe's 16-byte UUID — reply byte 1 = `02`, byte 2 = `00`
+5. PKG one stage packet per stage (below), index 0, 1, 2… — each acknowledged with `02 00`
+6. CTL `0e c8` — readings back to every 200 ms
+7. CTL `08 00` — finish
+
+The stage list is a start stage (type 0, 0 s, 0 g) followed by the recipe's steps with
+**cumulative** time and **cumulative poured weight** (`Utils.ChangeStepListToStageList`: time
+always accumulates, weight only for pour steps). For Balanced: (pour 10 s 40 g), (bloom 40 s
+40 g), (pour 85 s 180 g), (wait 90 s 180 g), (pour 110 s 300 g). There is no stage type for a
+plain wait; the website's "stop" steps are presumably bloom/"Steaming" (`2`).
 
 Not found in the app: any command that sets the light ring's **colour**. The scale drives the
 colours itself from the recipe; the app only sets brightness, tolerance and guide on/off.
@@ -48,9 +72,8 @@ Calibration (`CalibrationPage`) also writes to CTL — deliberately **not** deco
 | 5–7 | time × 10 | unsigned 24-bit LE, 0.1 s |
 | 8–10 | weight × 10 | unsigned 24-bit LE, 0.1 g |
 
-Still to decode: how the app's recipe steps become stages (`Utils.ChangeStepListToStageList`,
-e.g. per-pour vs cumulative weight, added start/end stages), the replies the scale sends during
-upload, and the exact slot-selection command.
+Still unknown: the meaning of the reply's first byte, and the exact structure of the `0f …`
+guide-state commands (replayed as-is).
 
 ## Built-in recipes (archived pourxlab.com/pourx-recipes, 2020-11-29)
 
