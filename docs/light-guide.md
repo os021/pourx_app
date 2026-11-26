@@ -65,7 +65,8 @@ not `ff`. `Guide { stage: u8, step: GuideStep, timer_ms: u32, pace: Pace }`;
   `stage * 2 - 1` for wait (stage 0 pour is step 0). Unknown targets → "target not known yet".
 - Screen: when `reading.guide` is present, the weight card shows the scale timer and the guide
   line; the ratio panel is replaced by the recipe selector and progress toward the recipe's
-  final target; the app's start/stop/auto-start are hidden. Tare in the app is hidden too (the
+  final target; Start/Stop/Reset and auto-start stay (the app's timer starts at the scale's
+  first pour and runs through the drawdown until Stop). Tare in the app is hidden (the
   scale tares itself, and the targets are on the scale's zero). Plain mode is unchanged.
 
 ## Verification

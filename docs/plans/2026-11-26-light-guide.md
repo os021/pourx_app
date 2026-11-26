@@ -27,7 +27,7 @@
 | LG-4 | Learning: on a pour→(wait or done) switch, the target = smallest multiple of 5 g ≥ the last weight seen in that pour step; on a wait→pour switch, the wait = round((timer now − timer at wait start) / 1000) s. A learned recipe is saved only when the brew reaches Done; a saved recipe replaces the stored one by name. |
 | LG-5 | Step index: pour at stage s → 2s; wait at stage s → 2s − 1; done → past the end. |
 | LG-6 | Guide text: ready "Start pouring"; pour "Pour to {t} g" or "Pour (target not known yet)"; wait "Wait m:ss" counting down when the length is known, else "Wait"; done "Done"; pace faster "Pour faster", slower "Slow down". "Stage {n} of {N}" with N known only from a known recipe. |
-| LG-7 | In guide mode the screen shows the scale's timer, the guide line, the recipe selector and progress = weight ÷ final pour target (null if unknown); the app's timer controls, auto-start, ratio panel and tare are hidden. The app's own timer is not auto-started by guide-mode readings. |
+| LG-7 | In guide mode the screen shows the guide line, the recipe selector and progress = weight ÷ final pour target (null if unknown); the ratio panel and tare are hidden. *(Changed 2026-11-26 at the owner's request: Start/Stop/Reset stay, and the app timer starts at the scale's first pour and runs until Stop.)* |
 | LG-8 | `POURX_FAKE_SCALE=lgm` replays the complete Balanced capture. |
 
 ## Review Focus
