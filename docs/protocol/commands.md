@@ -29,7 +29,7 @@ command the app subscribes to CTL notifications and waits 200 ms; it retries if 
 | `0c 04 03` + name | device name (`OnDeviceNameChange`) |
 | `0c 05 03 32 01 20 45 41 53 59 20` | guide tolerance **Easy** (`SendOrder(0)`; ends in ASCII `"EASY "`, the display text) |
 | `0c 05 03 20 01 20 50 72 ef 20 20` | guide tolerance **Pro** (`SendOrder(1)`) |
-| `0c 06 03` + 1 byte | ✅ light-ring brightness (`SetLight`); levels `20 45 6a 8f d9 ff`. Tested: `ff` → `20` → `ff`, each acknowledged `60 0c 00 06 03 <level>` |
+| `0c 06 03` + 1 byte | ✅ light-ring brightness (`SetLight`); levels `20 45 6a 8f d9 ff`. Tested: `ff` → `20` → `ff`, each acknowledged `60 0c 00 06 03 <level>`; the lit ring changes immediately (seen by the owner) |
 | `0e 32` / `0e c8` | weight notification interval 50 ms / 200 ms ("setting timescope 50ms") |
 | `0f 02 01 00 02 00 00 00 04 05` | "no guide": the app guides instead of the scale (`SendNoGuideState`, `BrewingPage1.SetConnectState`) |
 | `0f 01 04 01 02 01 00 02 00 00 00 04 05` | sent when the app leaves its guided brewing page (`BrewingGuidePage.LeavePage`) — probably returns guiding to the scale |
