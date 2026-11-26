@@ -12,19 +12,19 @@ class MemoryStorage {
 }
 
 test("brw_6_settings", () => {
-  expect(DEFAULTS).toEqual({ dose: 15, ratio: 16, autoStart: true });
+  expect(DEFAULTS).toEqual({ dose: 15, ratio: 16, autoStart: true, recipe: "balanced" });
   expect(load(null)).toEqual(DEFAULTS);
 
   const s = new MemoryStorage();
   expect(load(s)).toEqual(DEFAULTS);
-  const mine: Settings = { dose: 18, ratio: 15, autoStart: false };
+  const mine: Settings = { dose: 18, ratio: 15, autoStart: false, recipe: "sour" };
   save(s, mine);
   expect(load(s)).toEqual(mine);
 
   s.setItem("pourx.settings", "{not json");
   expect(load(s)).toEqual(DEFAULTS);
 
-  s.setItem("pourx.settings", JSON.stringify({ dose: "x", ratio: 17 }));
+  s.setItem("pourx.settings", JSON.stringify({ dose: "x", ratio: 17, recipe: "bitter" }));
   expect(load(s)).toEqual({ ...DEFAULTS, ratio: 17 });
 
   const throwing = { getItem: () => { throw new Error("blocked"); } } as unknown as Storage;

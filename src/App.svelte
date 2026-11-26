@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import FlowGraph from "./components/FlowGraph.svelte";
+  import GuidePanel from "./components/GuidePanel.svelte";
   import RatioPanel from "./components/RatioPanel.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import WeightDisplay from "./components/WeightDisplay.svelte";
@@ -30,6 +31,10 @@
 <main>
   <StatusBar {brew} />
   <WeightDisplay {brew} />
+  {#if brew.guide}
+    <GuidePanel {brew} />
+    <FlowGraph {brew} />
+  {:else}
   <RatioPanel {brew} />
   <FlowGraph {brew} />
   <div class="controls">
@@ -46,6 +51,7 @@
     />
     Start the timer when I start pouring
   </label>
+  {/if}
 </main>
 
 <style>

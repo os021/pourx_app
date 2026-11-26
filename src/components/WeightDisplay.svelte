@@ -7,12 +7,12 @@
 
 <section class="card" class:stale={!brew.connected}>
   <div class="weight">
-    <span class="value">{formatWeight(brew.netG)}</span><span class="unit">g</span>
+    <span class="value">{formatWeight(brew.shownG)}</span><span class="unit">g</span>
   </div>
   <div class="row">
     <div>
-      <span class="label">Time</span>
-      <span class="num">{formatTime(brew.elapsedMs)}</span>
+      <span class="label">{brew.guide ? "Scale timer" : "Time"}</span>
+      <span class="num">{formatTime(brew.shownTimerMs)}</span>
     </div>
     <div>
       <span class="label">Flow</span>

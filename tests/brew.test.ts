@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import { createBrew } from "../src/lib/brew.svelte";
+import { BUILT_IN, loadRecipes } from "../src/lib/recipes";
+import type { Guide } from "../src/lib/types/Guide";
 import type { Trend } from "../src/lib/types/Trend";
+import { COMPLETE, loadCapture } from "./fixtures";
 
 /** A brew on a fake clock, with no storage. */
 function setup() {
@@ -119,4 +122,87 @@ test("brw_3_flow_not_bridged_across_gap", () => {
   brew.onStatus({ state: "connected" });
   read(8000, 150); // 50 g "jump" across an 8 s gap is not a flow
   expect(brew.flow).toBeNull();
+});
+
+class MemoryStorage {
+  data = new Map<string, string>();
+  getItem(k: string) { return this.data.get(k) ?? null; }
+  setItem(k: string, v: string) { this.data.set(k, v); }
+  removeItem(k: string) { this.data.delete(k); }
+  clear() { this.data.clear(); }
+  key() { return null; }
+  get length() { return this.data.size; }
+}
+
+const guided = (stage: number, step: Guide["step"], timer_s: number): Guide => ({
+  stage,
+  step,
+  timer_ms: timer_s * 1000,
+  pace: "ok",
+});
+
+/** Replays a capture through a brew on its own clock (0.2 s per reading). */
+function replay(brew: ReturnType<typeof createBrew>, file: string, clock: { t: number }) {
+  for (const r of loadCapture(file)) {
+    clock.t += 200;
+    brew.onReading({
+      t_ms: clock.t,
+      reading: { weight_g: r.weightG, trend: r.trend, smart_mode: r.guide !== null, guide: r.guide },
+    });
+  }
+}
+
+test("lg_7_guide_mode_does_not_autostart_app_timer", () => {
+  const clock = { t: 0 };
+  const brew = createBrew(null, () => clock.t);
+  brew.onStatus({ state: "connected" });
+  replay(brew, COMPLETE, clock);
+  expect(brew.timer.running).toBe(false);
+  expect(brew.guide?.step).toBe("done");
+  expect(brew.view?.title).toBe("Done");
+  expect(brew.shownTimerMs).toBe(131_100); // the scale's timer, frozen at done
+  expect(brew.shownG).toBe(304.4);
+});
+
+test("lg_4_learned_recipe_saved_on_done", () => {
+  const storage = new MemoryStorage();
+  const clock = { t: 0 };
+  const brew = createBrew(storage, () => clock.t);
+  brew.setRecipe("sour");
+  expect(brew.settings?.recipe).toBe("sour");
+  replay(brew, COMPLETE, clock);
+  expect(loadRecipes(storage).sour.steps).toEqual(BUILT_IN.balanced.steps);
+  expect(brew.recipes.sour.steps).toEqual(BUILT_IN.balanced.steps);
+});
+
+test("lg_7_leaving_guide_mode", () => {
+  const storage = new MemoryStorage();
+  const { brew, read } = (() => {
+    let clock = 0;
+    const brew = createBrew(storage, () => clock);
+    return {
+      brew,
+      read: (t: number, weight_g: number, guide: Guide | null) => {
+        clock = t;
+        brew.onReading({ t_ms: t, reading: { weight_g, trend: "steady", smart_mode: guide !== null, guide } });
+      },
+    };
+  })();
+  brew.setRecipe("strong");
+  read(0, 10, guided(0, "pour", 0));
+  read(200, 45, guided(1, "wait", 0.2));
+  expect(brew.view?.stage).toBe("Stage 1");
+  read(400, 45, null); // scale switched back to plain mode
+  expect(brew.guide).toBeNull();
+  expect(brew.view).toBeNull();
+  expect(loadRecipes(storage).strong.steps).toEqual([]);
+});
+
+test("lg_7_disconnect_keeps_guide", () => {
+  const { brew, read } = setup();
+  brew.onReading({ t_ms: 0, reading: { weight_g: 12, trend: "rising", smart_mode: true, guide: guided(0, "pour", 1) } });
+  brew.onStatus({ state: "disconnected" });
+  expect(brew.guide?.step).toBe("pour");
+  expect(brew.view?.title).toBe("Pour to 40 g");
+  void read;
 });

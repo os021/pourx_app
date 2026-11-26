@@ -1,7 +1,15 @@
 /** Settings remembered between launches (BRW-6). Storage failures fall back to defaults. */
-export type Settings = { dose: number | null; ratio: number | null; autoStart: boolean };
+import { RECIPE_NAMES, type RecipeName } from "./recipes";
 
-export const DEFAULTS: Settings = { dose: 15, ratio: 16, autoStart: true };
+export type Settings = {
+  dose: number | null;
+  ratio: number | null;
+  autoStart: boolean;
+  /** The light-guide recipe selected in the app; must match the one chosen on the scale. */
+  recipe: RecipeName;
+};
+
+export const DEFAULTS: Settings = { dose: 15, ratio: 16, autoStart: true, recipe: "balanced" };
 
 const KEY = "pourx.settings";
 
@@ -17,6 +25,7 @@ export function load(storage: Storage | null): Settings {
       dose: amount(v.dose, DEFAULTS.dose),
       ratio: amount(v.ratio, DEFAULTS.ratio),
       autoStart: typeof v.autoStart === "boolean" ? v.autoStart : DEFAULTS.autoStart,
+      recipe: RECIPE_NAMES.includes(v.recipe as RecipeName) ? (v.recipe as RecipeName) : DEFAULTS.recipe,
     };
   } catch {
     return { ...DEFAULTS };

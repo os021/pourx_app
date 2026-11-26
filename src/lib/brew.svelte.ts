@@ -5,10 +5,13 @@
  */
 import { shouldAutoStart } from "./autostart";
 import { flowRate, FLOW_WINDOW_MS, type Sample } from "./flow";
+import { guideView } from "./guide";
+import { Learner, loadRecipes, saveRecipe, type RecipeName } from "./recipes";
 import { progress, targetWater } from "./ratio";
 import { load, save, type Settings } from "./settings";
 import { net } from "./tare";
 import { elapsedMs, idle, reset, start, stop, type Timer } from "./timer";
+import type { Guide } from "./types/Guide";
 import type { ReadingEvent } from "./types/ReadingEvent";
 import type { Status } from "./types/Status";
 
@@ -27,11 +30,27 @@ export class Brew {
   flow = $state<number | null>(null);
   graph = $state<GraphPoint[]>([]);
   settings = $state<Settings>();
+  /** The scale's light-guide state; null in plain mode (LG-7). */
+  guide = $state<Guide | null>(null);
+  recipes = $state(loadRecipes(null));
+  /** The scale timer when the current wait began, for the countdown. */
+  waitStartMs = $state<number | null>(null);
 
   connected = $derived(this.status.state === "connected");
   netG = $derived(this.rawG === null ? null : net(this.rawG, this.offset));
   target = $derived(targetWater(this.settings!.dose, this.settings!.ratio));
   progress = $derived(this.netG === null ? null : progress(this.netG, this.target));
+  /** In light-guide mode the scale has tared itself and its targets are on its own zero. */
+  shownG = $derived(this.guide ? this.rawG : this.netG);
+  shownTimerMs = $derived(this.guide ? this.guide.timer_ms : this.elapsedMs);
+  view = $derived(
+    this.guide && this.rawG !== null
+      ? guideView(this.guide, this.rawG, this.recipes[this.settings!.recipe], this.waitStartMs)
+      : null,
+  );
+
+  #learner = new Learner();
+  #savedThisBrew = false;
 
   #recent: Sample[] = [];
   #storage: Storage | null;
@@ -41,6 +60,7 @@ export class Brew {
     this.#storage = storage;
     this.#now = now;
     this.settings = load(storage);
+    this.recipes = loadRecipes(storage);
   }
 
   onStatus(s: Status) {
@@ -53,8 +73,9 @@ export class Brew {
     const { weight_g, trend } = e.reading;
     this.rawG = weight_g;
     const g = net(weight_g, this.offset);
+    this.#onGuide(e.reading.guide, weight_g);
 
-    if (shouldAutoStart(this.settings!.autoStart, this.timer, g, trend)) {
+    if (!this.guide && shouldAutoStart(this.settings!.autoStart, this.timer, g, trend)) {
       this.timer = start(this.timer, t);
     }
 
@@ -63,10 +84,41 @@ export class Brew {
     this.flow = flowRate(this.#recent, t);
     this.elapsedMs = elapsedMs(this.timer, t);
 
-    if (this.timer.running && this.flow !== null) {
-      this.graph.push({ elapsedMs: this.elapsedMs, flow: this.flow });
+    const graphing = this.guide ? this.guide.step === "pour" || this.guide.step === "wait" : this.timer.running;
+    if (graphing && this.flow !== null) {
+      this.graph.push({ elapsedMs: this.shownTimerMs, flow: this.flow });
       if (this.graph.length > GRAPH_MAX_POINTS) this.graph.splice(0, this.graph.length - GRAPH_MAX_POINTS);
     }
+  }
+
+  /** Tracks the light guide, learns the recipe, and saves it when the brew is done (LG-4). */
+  #onGuide(guide: Guide | null, weightG: number) {
+    const prev = this.guide;
+    this.guide = guide;
+    if (!guide) {
+      if (prev) this.#learner = new Learner(); // left light-guide mode: forget the brew
+      return;
+    }
+    if (guide.step === "ready" && prev?.step !== "ready") {
+      this.#savedThisBrew = false;
+      this.graph = [];
+    }
+    if (guide.step === "wait" && (prev?.step !== "wait" || prev.stage !== guide.stage)) {
+      this.waitStartMs = guide.timer_ms;
+    }
+    this.#learner.observe(guide, weightG);
+    if (guide.step === "done" && !this.#savedThisBrew) {
+      const learned = this.#learner.result(this.settings!.recipe);
+      if (learned) {
+        saveRecipe(this.#storage, learned);
+        this.recipes = { ...this.recipes, [learned.name]: learned };
+        this.#savedThisBrew = true;
+      }
+    }
+  }
+
+  setRecipe(recipe: RecipeName) {
+    this.#update({ recipe });
   }
 
   /** Refreshes the clock and lets the flow fade out when readings stop. */

@@ -20,7 +20,7 @@
 - A missing value is `None` / `null`. Never `0`, never `NaN`.
 - Ratios and progress are plain numbers (`1.04`, not `104`). Only the frontend formats.
 - Only `blec_link.rs` talks to Bluetooth. `lib.rs` contains no logic beyond wiring.
-- Brew logic (tare, timer, flow, ratio) lives only in `src/lib/*.ts`; components only display.
+- Brew logic (tare, timer, flow, ratio, light-guide recipes) lives only in `src/lib/*.ts`; components only display.
 
 ## Architecture
 

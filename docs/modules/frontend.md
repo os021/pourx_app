@@ -17,6 +17,8 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `status.ts` | `statusLabel(status, seenScale)` — the status bar text |
 | `format.ts` | `formatWeight`, `formatTime`, `formatFlow`, `formatPercent` (missing → "–") |
 | `graph.ts` | `segments(points)` — splits the flow graph at gaps over `GAP_MS` (1 s) |
+| `recipes.ts` | `Recipe`, `Step`, `BUILT_IN` (Balanced), `Learner`, `targetFrom`, `loadRecipes`, `saveRecipe` (key `pourx.recipes`) |
+| `guide.ts` | `guideView(guide, weightG, recipe, waitStartMs)`, `stepIndex` — the light-guide text |
 | `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now)` — the brew state the screen shows |
 | `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status` |
 
@@ -64,3 +66,24 @@ notch, follows the system light/dark setting.
   seen. The flow graph is broken at gaps over 1 s instead of drawing a line across them.
 - **UI-1** Phone-first single screen; no horizontal scroll at 320 px wide; usable in a desktop
   window.
+
+## Light-guide mode (`docs/light-guide.md`)
+
+While readings carry `guide` (the scale is in light-guide mode), `Brew.guide` is set and the
+screen switches: the weight card shows the scale's weight (`shownG`, the scale tared itself)
+and the scale's timer (`shownTimerMs`); `GuidePanel` shows the instruction, pace hint, stage,
+progress toward the recipe's final target and the recipe selector (1 Strong, 2 Balanced,
+3 Sour, as numbered on the scale); the flow graph runs on the scale's timer. The app's tare,
+timer controls, auto-start and ratio panel are hidden. A plain-mode reading switches back.
+
+- **LG-3** Built-in Balanced: pour 40 g, wait 30 s, pour 180 g, wait 5 s, pour 300 g.
+- **LG-4** `Learner` turns light switches into steps: a pour target is the smallest multiple of
+  5 g at or above the last reading before the switch; a wait is the scale-timer difference in
+  whole seconds. The recipe selected in the app is saved only when the brew reaches done, and
+  replaces the stored one by name. Leaving light-guide mode or a new "ready" forgets the brew.
+- **LG-5** Step index: pour at stage s → 2s, wait at stage s → 2s − 1, done → past the end.
+- **LG-6** Texts: "Start pouring", "Pour to {t} g" / "Pour (target not known yet)",
+  "Wait m:ss" counting down / "Wait", "Done", "Follow the light"; pace "Pour faster" /
+  "Slow down" while pouring; "Stage n of N" (N only for a known recipe).
+- **LG-7** Guide-mode readings never auto-start the app's timer. A disconnect keeps the guide.
+- The selected recipe is part of `Settings` (`recipe`, default `balanced`).

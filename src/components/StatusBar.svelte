@@ -11,10 +11,14 @@
     <span class="dot"></span>{label}
   </span>
   <span class="tare">
+    {#if brew.guide}
+      <span class="mode">Light guide</span>
+    {:else}
     {#if brew.offset !== 0}
       <button class="ghost" onclick={() => brew.clearTare()}>Clear</button>
     {/if}
     <button onclick={() => brew.tare()} disabled={brew.rawG === null}>Tare</button>
+    {/if}
   </span>
 </header>
 
@@ -54,6 +58,11 @@
   }
   .err {
     color: var(--danger);
+  }
+  .mode {
+    font-size: 0.85rem;
+    color: var(--muted);
+    padding: 8px 0;
   }
   .tare {
     display: flex;
