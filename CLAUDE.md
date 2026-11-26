@@ -38,7 +38,7 @@ Tauri 2 + Svelte 5 + TypeScript, Bun as package manager. See `docs/architecture.
 ## Run
 
 - `bun install` then `bun run tauri dev`
-- Without a scale: `POURX_FAKE_SCALE=1 bun run tauri dev`
+- Without a scale: `POURX_FAKE_SCALE=1 bun run tauri dev` (plain) or `POURX_FAKE_SCALE=lgm` (light guide)
 - Rust tests: `cargo test --manifest-path src-tauri/Cargo.toml`
 - Rust checks: `cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings` and
   `cargo fmt --manifest-path src-tauri/Cargo.toml --check`

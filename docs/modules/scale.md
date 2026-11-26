@@ -25,7 +25,7 @@ backoff, then a new session.
   doubling to at most 10 s, reset after each successful connect.
 - **SCL-4** Bluetooth errors (adapter off, permission denied, connect failure) become
   `Error { message }` and a retry; they never end the supervisor.
-- **SCL-5** `POURX_FAKE_SCALE=1` replays the bundled capture at its recorded timing, looping
+- **SCL-5** `POURX_FAKE_SCALE=1` replays the bundled plain-mode capture; `POURX_FAKE_SCALE=lgm` (LG-8) replays a complete Balanced light-guide brew at its recorded timing, looping
   (3 s gap), instead of using Bluetooth. The Bluetooth plugin is not registered in that mode.
 
 ## Bluetooth (`blec_link.rs`)

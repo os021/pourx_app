@@ -46,10 +46,13 @@ fn get_status(last: State<'_, LastStatus>) -> Status {
 pub fn run() {
     let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
         .try_init();
-    let fake = std::env::var("POURX_FAKE_SCALE").is_ok_and(|v| v == "1");
+    // POURX_FAKE_SCALE=1 replays the plain-mode capture, =lgm the light-guide brew.
+    let fake = std::env::var("POURX_FAKE_SCALE")
+        .ok()
+        .filter(|v| v == "1" || v == "lgm");
 
     let mut builder = tauri::Builder::default();
-    if !fake {
+    if fake.is_none() {
         builder = builder.plugin(tauri_plugin_blec::init());
     }
     builder
@@ -62,11 +65,16 @@ pub fn run() {
             };
             let clock = tokio::time::Instant::now();
             tauri::async_runtime::spawn(async move {
-                if fake {
-                    log::info!("scale: POURX_FAKE_SCALE=1, replaying the capture");
-                    scale::run(replay::ReplayLink::bundled(), sink, clock).await
-                } else {
-                    scale::run(blec_link::BlecLink, sink, clock).await
+                match fake.as_deref() {
+                    Some("lgm") => {
+                        log::info!("scale: POURX_FAKE_SCALE=lgm, replaying a light-guide brew");
+                        scale::run(replay::ReplayLink::lgm(), sink, clock).await
+                    }
+                    Some(_) => {
+                        log::info!("scale: POURX_FAKE_SCALE=1, replaying the capture");
+                        scale::run(replay::ReplayLink::bundled(), sink, clock).await
+                    }
+                    None => scale::run(blec_link::BlecLink, sink, clock).await,
                 }
             });
             Ok(())

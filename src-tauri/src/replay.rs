@@ -11,6 +11,9 @@ use crate::scale::{LinkEvent, ScaleLink};
 /// The capture recorded from the owner's scale on 2026-11-25.
 pub const CAPTURE: &str = include_str!("../tests/fixtures/capture.txt");
 
+/// A complete Balanced light-guide brew recorded on 2026-11-26.
+pub const CAPTURE_LGM: &str = include_str!("../tests/fixtures/capture-lgm.txt");
+
 /// Pause between the end of the capture and the start of the next loop.
 const LOOP_GAP: Duration = Duration::from_secs(3);
 
@@ -53,9 +56,14 @@ impl ReplayLink {
         }
     }
 
-    /// Replays the bundled capture.
+    /// Replays the bundled plain-mode capture.
     pub fn bundled() -> Self {
         Self::from_capture(CAPTURE)
+    }
+
+    /// Replays the complete Balanced light-guide brew (LG-8).
+    pub fn lgm() -> Self {
+        Self::from_capture(CAPTURE_LGM)
     }
 }
 
@@ -96,6 +104,14 @@ mod tests {
   57.84 c3 ff 00 ff ff ff 1c 07 00
  110.30 DISCONNECTED
 ";
+
+    #[test]
+    fn lg_8_lgm_capture_parses() {
+        let link = ReplayLink::lgm();
+        assert!(link.entries.len() > 500);
+        assert_eq!(link.entries[0].1[0], 0x00);
+        assert!(link.entries.iter().any(|(_, b)| b[0] == 0x34));
+    }
 
     #[test]
     fn scl_5_parses_capture() {
