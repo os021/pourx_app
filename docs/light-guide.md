@@ -63,8 +63,8 @@ not `ff`. `Guide { stage: u8, step: GuideStep, timer_ms: u32, pace: Pace }`;
 - `guide.ts` (pure): from the current `Guide`, the raw weight and the selected recipe →
   `{ title, detail, stageOf, target, progress, waitLeftS }`. Step index = `stage * 2` for pour,
   `stage * 2 - 1` for wait (stage 0 pour is step 0). Unknown targets → "target not known yet".
-- Screen: when `reading.guide` is present, the weight card shows the scale timer and the guide
-  line; the ratio panel is replaced by the recipe selector and progress toward the recipe's
+- Screen: when `reading.guide` is present, the weight card shows the scale's weight and the app
+  timer, and the guide panel shows the guide line; the ratio panel is replaced by the recipe selector and progress toward the recipe's
   final target; Start/Stop/Reset and auto-start stay (the app's timer starts at the scale's
   first pour and runs through the drawdown until Stop). Tare in the app is hidden (the
   scale tares itself, and the targets are on the scale's zero). Plain mode is unchanged.
