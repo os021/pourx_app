@@ -14,8 +14,7 @@
 ## Rules that hold everywhere
 
 - **Never touch the scale's DFU (firmware update) service** `fe59` /
-  `8ec90004-f315-4f60-9fb8-838830daea50`. Never write bytes to the scale that have not been
-  decoded and deliberately tested; the app only listens.
+  `8ec90004-f315-4f60-9fb8-838830daea50`. Try not to brick the scale
 - Find the scale by its advertised name `POURX`, never by address (iOS addresses are UUIDs).
 - A missing value is `None` / `null`. Never `0`, never `NaN`.
 - Ratios and progress are plain numbers (`1.04`, not `104`). Only the frontend formats.

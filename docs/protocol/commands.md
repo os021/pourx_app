@@ -51,9 +51,33 @@ sends `0f 01 04 01 01 01 00 01 00 00 01 03 01`). Each step waits for a reply on 
 2. CTL `06` — reply must have byte 1 = `06`, byte 2 = `00`
 3. CTL `01 00 <slot>` — reply byte 1 = `01`, byte 2 = `00`
 4. PKG `00 00 10` + the recipe's 16-byte UUID — reply byte 1 = `02`, byte 2 = `00`
+4b. PKG `00 01 01 <n>` — number of stage packets that follow, **including** the start stage
+   (`setRecipe` closure `b__3` "HashCallback" → `BitConverter.GetBytes(StageList.Count)[0]`);
+   reply byte 1 = `02`. Packets on PKG are `<kind> <index> <length> <data>`: `00 00 10` id,
+   `00 01 01` count, `01 <i> 08` stage. Missing from our first two tests (2026-11-26, 2026-12-04),
+   which is the likely reason `08 00` answered `07`.
 5. PKG one stage packet per stage (below), index 0, 1, 2… — each acknowledged with `02 00`
 6. CTL `0e c8` — readings back to every 200 ms
 7. CTL `08 00` — finish; the app does not check this reply
+8. CTL `0f 01 02 00 00 04 04` — sent once after the whole upload (`BLEManager.UploadRecipe`
+   / `UploadRecipeAfterDelete` completion callback → `SendControlPointOrder`, logged as
+   "ProcessCoro Completed"). Star-slot uploads (`RunUploadAllStarRecipe` → `StartUploadRecipe(index_p,
+   index_r, recipe_p, recipe_r)`) call `setRecipe` (steps 1–7) twice, then this once.
+
+2026-12-04: a slot-1 upload without step 4b was acknowledged packet by packet but **not stored**
+(`08 00` → `60 08 07`, slot read-back unchanged, every recipe still switched at 40 g).
+
+✅ 2026-12-04, slot 1, full sequence 1–8 with steps `p10:30,b10,p15:30` (4 stages): count packet
+→ `60 02 00 00 01 01`, `08 00` → **`60 08 00`**, `0f 01 02 00 00 04 04` → `60 0f 00 00 00`, and
+`07 00 01 00 00` → `60 07 00` + our id. So `08` status `07` = upload incomplete. Confirmed on the scale by the owner: light-guide
+recipe **1** now turns red at 30 g (slot 1 = recipe 1 on the scale).
+
+✅ 2026-12-04, slot 0 + start: full upload to slot 0 (`08 00` → `60 08 00`), then
+`0f 01 04 01 01 01 00 01 00 00 01 03 01` → `60 0f 00…`. The scale went `f8` → `fd` (timer runs
+from the first pour) but the ring **stayed pulsing white** (the manual's "recording") — no
+green/red, no stages in the stream. **The app cannot make the scale guide by a recipe it picks**;
+in this mode the phone guides. Leave command → `60 0f 00…`, back to plain mode (`ff`). Original slot ids
+before the test: slot 1 `02 00…00`, slot 2 `01 00…00`, slot 3 `03 00…00`.
 
 ✅ Tested 2026-11-26 on slot 0 with a 3-step 60 g recipe: every step answered `60 <cmd> 00`, each
 stage packet was echoed (`60 02 00 01 <index> 08`), the UUID packet `60 02 00 00 00 10`, and
