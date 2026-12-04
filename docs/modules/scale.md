@@ -45,7 +45,8 @@ go through `ScaleLink::write`; the scale's replies come back on the session's ev
   session (scanning, connecting, backoff) every request is answered `"Not connected"` at once.
 - `exchange(packet)`: first handles events already waiting (readings forwarded, replies
   logged and dropped, so an earlier reply is never taken as this write's answer), refuses
-  bytes that are not allow-listed, writes, then waits up to
+  bytes that are not allow-listed, writes (a write that does not complete within
+  `REPLY_TIMEOUT` fails like a missing reply, late-reply grace included), then waits up to
   `REPLY_TIMEOUT` (3 s) for a `Reply`. Every `Data` that arrives meanwhile is decoded and sent
   to the sink exactly as in the normal loop (readings keep flowing during an upload). A reply
   not starting with the packet's `expect` fails with `"<step>: scale answered 60 02 07"`; no
@@ -58,7 +59,8 @@ go through `ScaleLink::write`; the scale's replies come back on the session's ev
   `"The scale disconnected"` and the session ends (status `Disconnected`, then scanning).
 - A `Reply` that arrives while nothing waits for one is logged and dropped.
 - **Upload (RCP-7, RCP-8):** refused with `"The scale is brewing"` if the last decoded
-  reading's guide step is `pour` or `wait`. Otherwise the packets of `encode_upload` run in
+  reading is in light-guide mode with a step other than `ready` or `done` (`pour`, `wait`, or
+  `unknown`, which is how a stir stage decodes); plain mode allows. Otherwise the packets of `encode_upload` run in
   order, stopping at the first failure (no retries: a resent PKG packet could be stored
   twice). After a failure past the first packet it sends `0e c8` (best effort: readings back
   to 200 ms). Then, success or failure (unless disconnected), it reads the slot back. The

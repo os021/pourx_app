@@ -303,14 +303,18 @@ impl<L: ScaleLink, S: Sink> Conn<'_, L, S> {
         if lost { Err(LinkLost) } else { Ok(()) }
     }
 
+    /// In light-guide mode only ready and done allow uploads: pour, wait and any step not
+    /// decoded yet (a stir stage reads as `Unknown`) are mid-brew. Plain mode allows.
     fn brewing(&self) -> bool {
-        matches!(
-            self.last
-                .as_ref()
-                .and_then(|r| r.guide.as_ref())
-                .map(|g| g.step),
-            Some(GuideStep::Pour | GuideStep::Wait)
-        )
+        match self
+            .last
+            .as_ref()
+            .and_then(|r| r.guide.as_ref())
+            .map(|g| g.step)
+        {
+            None | Some(GuideStep::Ready | GuideStep::Done) => false,
+            Some(GuideStep::Pour | GuideStep::Wait | GuideStep::Unknown) => true,
+        }
     }
 
     /// Uploads a recipe (RCP-7, RCP-8). Stops at the first bad reply or timeout, never resends.
@@ -413,10 +417,19 @@ impl<L: ScaleLink, S: Sink> Conn<'_, L, S> {
                 hex(&p.bytes)
             )));
         }
-        self.link
-            .write(&self.address, p.char, &p.bytes)
-            .await
-            .map_err(|e| Stop::Failed(format!("{step}: {e}")))?;
+        // A write that never completes fails the exchange like a missing reply.
+        match tokio::time::timeout(
+            REPLY_TIMEOUT,
+            self.link.write(&self.address, p.char, &p.bytes),
+        )
+        .await
+        {
+            Ok(r) => r.map_err(|e| Stop::Failed(format!("{step}: {e}")))?,
+            Err(_) => {
+                self.swallow_late_reply().await?;
+                return Err(Stop::Failed(format!("{step}: the scale did not answer")));
+            }
+        }
         let deadline = Instant::now() + REPLY_TIMEOUT;
         loop {
             match tokio::time::timeout_at(deadline, self.rx.recv()).await {
@@ -519,6 +532,8 @@ mod tests {
         drop_after_writes: Option<usize>,
         /// The reply to the write with this 1-based number comes after this delay instead.
         slow_reply: Option<(usize, Duration)>,
+        /// The write with this 1-based number never completes.
+        hang_write: Option<usize>,
     }
 
     impl FakeLink {
@@ -532,6 +547,7 @@ mod tests {
                 tx: Arc::default(),
                 drop_after_writes: None,
                 slow_reply: None,
+                hang_write: None,
             }
         }
 
@@ -583,6 +599,9 @@ mod tests {
                 w.push(bytes.to_vec());
                 w.len()
             };
+            if self.hang_write == Some(n) {
+                std::future::pending::<()>().await;
+            }
             let tx = self.tx.lock().unwrap().clone().ok_or("not connected")?;
             let event = if self.drop_after_writes == Some(n) {
                 Some(LinkEvent::Disconnected)
@@ -750,6 +769,25 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn rcp_7_write_timeout_stops() {
+        let mut link = FakeLink::connected(vec![]);
+        link.hang_write = Some(2);
+        let (_rec, tx) = start(&link, 1000).await;
+        let t0 = Instant::now();
+        let err = tokio::time::timeout(Duration::from_secs(30), upload(&tx))
+            .await
+            .expect("a write that never completes must time out")
+            .unwrap_err();
+        assert!(t0.elapsed() >= REPLY_TIMEOUT, "{:?}", t0.elapsed());
+        assert!(err.contains("reset"), "{err}");
+        assert!(err.contains("did not answer"), "{err}");
+        let mut want = upload_bytes()[..2].to_vec();
+        want.push(vec![0x0e, 0xc8]);
+        want.push(read_slot_1());
+        assert_eq!(link.writes(), want);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn rcp_7_readings_flow_during_upload() {
         let mut link = FakeLink::connected(vec![data(&EMPTY); 60]);
         link.gap = Duration::from_millis(50);
@@ -780,7 +818,13 @@ mod tests {
             assert_eq!(upload(&tx).await, Err("The scale is brewing".to_string()));
             assert!(link.writes().is_empty(), "{first:02x}");
         }
-        for first in [0x00, 0xff] {
+        // A stir stage (or any step not decoded yet) is mid-brew too.
+        let link = FakeLink::connected(vec![data(&[0x17, 0, 0, 0, 0, 0x2c, 0x01, 0])]);
+        let (_rec, tx) = start(&link, 1000).await;
+        assert_eq!(upload(&tx).await, Err("The scale is brewing".to_string()));
+        assert!(link.writes().is_empty(), "unknown step");
+        // Ready, done and plain mode allow uploads.
+        for first in [0x00, 0x34, 0xff] {
             let link = FakeLink::connected(vec![data(&[first, 0, 0xff, 0xff, 0xff, 0, 0, 0])]);
             let (_rec, tx) = start(&link, 1000).await;
             assert_eq!(upload(&tx).await, Ok(()), "{first:02x}");
