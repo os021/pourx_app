@@ -1,7 +1,7 @@
 //! Plays the recorded capture as if it were the scale (SCL-5, `POURX_FAKE_SCALE=1`).
 //! See `docs/modules/scale.md`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -88,13 +88,15 @@ impl FakeScale {
     pub fn answer(&mut self, char: Char, bytes: &[u8]) -> Option<Vec<u8>> {
         let n = self.writes;
         self.writes += 1;
+        // A failed command (status 07) changes nothing on the scale.
+        let apply = self.fail_at != Some(n);
         let mut status = 0x00;
         let mut tail: Vec<u8> = Vec::new();
         let head = match (char, bytes) {
             (Char::Ctl, [cmd, rest @ ..]) => {
                 match (cmd, rest) {
-                    (0x06, _) => self.reset_pending(),
-                    (0x01, [0x00, s]) => {
+                    (0x06, _) if apply => self.reset_pending(),
+                    (0x01, [0x00, s]) if apply => {
                         self.reset_pending();
                         self.selected = Some(*s);
                     }
@@ -106,7 +108,7 @@ impl FakeScale {
                     (0x08, _) => {
                         let complete = self.expected_stages == Some(self.stages_seen);
                         match (self.pending, self.selected, complete) {
-                            (Some(id), Some(s), true) if usize::from(s) < 4 => {
+                            (Some(id), Some(s), true) if apply && usize::from(s) < 4 => {
                                 self.slots[usize::from(s)] = id;
                             }
                             _ => status = 0x07,
@@ -118,6 +120,7 @@ impl FakeScale {
             }
             (Char::Pkg, _) => {
                 match bytes {
+                    _ if !apply => {}
                     [0x00, 0x00, 0x10, id @ ..] => self.pending = id.try_into().ok(),
                     [0x00, 0x01, 0x01, count] => self.expected_stages = Some(usize::from(*count)),
                     [0x01, ..] => self.stages_seen += 1,
@@ -131,7 +134,7 @@ impl FakeScale {
         if self.silent_at == Some(n) {
             return None;
         }
-        if self.fail_at == Some(n) {
+        if !apply {
             status = 0x07;
         }
         let mut reply = head.to_vec();
@@ -141,16 +144,22 @@ impl FakeScale {
     }
 }
 
-/// A `ScaleLink` that replays a capture at its recorded timing, looping forever.
+/// A `ScaleLink` that replays a capture at its recorded timing, looping forever, and answers
+/// writes with a `FakeScale` (so uploads work with `POURX_FAKE_SCALE`).
 #[derive(Clone)]
 pub struct ReplayLink {
     entries: Arc<Vec<(Duration, Vec<u8>)>>,
+    scale: Arc<Mutex<FakeScale>>,
+    /// The current session's event sender; replies go here.
+    tx: Arc<Mutex<Option<mpsc::Sender<LinkEvent>>>>,
 }
 
 impl ReplayLink {
     pub fn from_capture(text: &str) -> Self {
         Self {
             entries: Arc::new(parse_capture(text)),
+            scale: Arc::new(Mutex::new(FakeScale::factory())),
+            tx: Arc::default(),
         }
     }
 
@@ -175,6 +184,7 @@ impl ScaleLink for ReplayLink {
         if entries.is_empty() {
             return Err("capture is empty".into());
         }
+        *self.tx.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx.clone());
         tokio::spawn(async move {
             loop {
                 let start = tokio::time::Instant::now();
@@ -187,6 +197,27 @@ impl ScaleLink for ReplayLink {
                 tokio::time::sleep(LOOP_GAP).await;
             }
         });
+        Ok(())
+    }
+
+    async fn write(&self, _address: &str, char: Char, bytes: &[u8]) -> Result<(), String> {
+        let tx = self
+            .tx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+            .ok_or("not connected")?;
+        let reply = self
+            .scale
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .answer(char, bytes);
+        if let Some(reply) = reply {
+            // Sent from a task: the supervisor reads its events only after this write returns.
+            tokio::spawn(async move {
+                let _ = tx.send(LinkEvent::Reply(reply)).await;
+            });
+        }
         Ok(())
     }
 }
@@ -266,6 +297,40 @@ mod tests {
         assert_eq!(f.answer(Char::Ctl, &[0x06]), Some(vec![0x60, 0x06, 0x07]));
         assert_eq!(f.answer(Char::Ctl, &[0x06]), None);
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn rcp_7_replay_answers_writes() {
+        let link = ReplayLink::from_capture(SAMPLE);
+        let (tx, mut rx) = mpsc::channel(8);
+        link.connect("replay", tx).await.unwrap();
+        let p = encode_read_slot(2).unwrap();
+        link.write("replay", p.char, &p.bytes).await.unwrap();
+        let reply = loop {
+            match rx.recv().await.unwrap() {
+                LinkEvent::Reply(r) => break r,
+                LinkEvent::Data(_) => {}
+                LinkEvent::Disconnected => panic!("replay never disconnects"),
+            }
+        };
+        let mut want = [0u8; 16];
+        want[0] = 0x01;
+        assert_eq!(parse_slot_id(&reply), Some(want));
+    }
+
+    #[test]
+    fn rcp_7_fake_failed_command_stores_nothing() {
+        // The count packet (write 4) fails, so the scale never learns the stage count and the
+        // commit must be refused even though every other packet arrived.
+        let (_, packets) = upload_packets();
+        let mut f = FakeScale::factory();
+        f.fail_at = Some(4);
+        for p in &packets {
+            f.answer(p.char, &p.bytes).unwrap();
+        }
+        let mut want = [0u8; 16];
+        want[0] = 0x02;
+        assert_eq!(read_slot(&mut f, 1), Some(want));
+    }
     use tokio::time::Instant;
 
     const SAMPLE: &str = "   4.81 c3 ff 00 ff ff ff 00 00 00
@@ -319,6 +384,7 @@ mod tests {
         for _ in 0..4 {
             match rx.recv().await.unwrap() {
                 LinkEvent::Data(b) => got.push((start.elapsed(), b[5])),
+                LinkEvent::Reply(_) => panic!("nothing was written"),
                 LinkEvent::Disconnected => panic!("replay never disconnects"),
             }
         }

@@ -1,6 +1,6 @@
 //! The real `ScaleLink`, over Bluetooth LE (`tauri-plugin-blec`: BlueZ on Linux,
-//! CoreBluetooth on iOS). The only file that talks to Bluetooth. Listens only: it never
-//! writes to the scale. See `docs/modules/scale.md`.
+//! CoreBluetooth on iOS). The only file that talks to Bluetooth. Listens only for now: `write`
+//! is not implemented yet, so nothing is ever written to the scale. See `docs/modules/scale.md`.
 
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use tauri_plugin_blec::models::{AdapterState, BleDevice, ScanFilter};
 use tokio::sync::mpsc;
 use uuid::{Uuid, uuid};
 
+use crate::protocol::Char;
 use crate::scale::{LinkEvent, ScaleLink};
 
 /// The name the scale advertises.
@@ -157,6 +158,11 @@ impl ScaleLink for BlecLink {
         .await?;
         log::info!("scale: connected to {address}");
         Ok(())
+    }
+
+    /// Not wired to Bluetooth yet: every request over the real link fails cleanly.
+    async fn write(&self, _address: &str, _char: Char, _bytes: &[u8]) -> Result<(), String> {
+        Err("not implemented".into())
     }
 }
 

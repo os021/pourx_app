@@ -1,16 +1,27 @@
 # Scale (`src-tauri/src/scale.rs`, `blec_link.rs`, `replay.rs`)
 
-Keeps the scale connected and forwards decoded readings to the app.
+Keeps the scale connected, forwards decoded readings to the app, and runs recipe uploads and
+slot reads over the live connection.
 
-`run(link, sink, clock)` loops forever over one *session*: **Scanning** → `link.find` (10 s
+`run(link, sink, clock, requests)` loops forever over one *session*: **Scanning** → `link.find` (10 s
 scans, repeated until the scale is seen) → **Connecting** → `link.connect` → **Connected** →
 each `LinkEvent::Data` is decoded and sent to the sink as a `ReadingEvent` → on
 `LinkEvent::Disconnected` (or the link dropping its sender) **Disconnected**. Between sessions
 it waits the backoff. An error from `find` or `connect` becomes **Error { message }**, then the
 backoff, then a new session.
 
-- `ScaleLink` — how the scale is reached. `BlecLink` is real Bluetooth; `ReplayLink` plays
-  `tests/fixtures/capture.txt`.
+**Architecture change (recipe editor):** the supervisor used to only listen. It now also
+writes to the scale, but only to run a `Request`, and only packets that pass
+`protocol::is_allowed` (RCP-11); anything else is refused before it reaches the link. Writes
+go through `ScaleLink::write`; the scale's replies come back on the session's event channel as
+`LinkEvent::Reply`, so readings and replies share one ordered stream and one owner.
+
+- `ScaleLink` — how the scale is reached: `find`, `connect` (events on a channel: `Data`,
+  `Reply`, `Disconnected`) and `write(address, char, bytes)`. `BlecLink` is real Bluetooth;
+  `ReplayLink` plays `tests/fixtures/capture.txt`.
+- `Request` — sent by the app on an `mpsc` channel (capacity 4) and answered on a `oneshot`:
+  `Upload { slot, id, stages, done }` → `Result<(), String>`, `ReadSlots { done }` →
+  `Result<[Option<RecipeId>; 3], String>` (slots 1-3). Requests run one at a time, in order.
 - `Sink` — where statuses and readings go. In the app, Tauri events; in tests, a recorder.
 - `Status` and `ReadingEvent` are exported to `src/lib/types/` by ts-rs.
 
@@ -28,6 +39,28 @@ backoff, then a new session.
 - **SCL-5** `POURX_FAKE_SCALE=1` replays the bundled plain-mode capture; `POURX_FAKE_SCALE=lgm` (LG-8) replays a complete Balanced light-guide brew at its recorded timing, looping
   (3 s gap), instead of using Bluetooth. The Bluetooth plugin is not registered in that mode.
 
+## Requests (RCP-7, RCP-8, RCP-10)
+
+- While connected, the session loop `select!`s over link events and requests. Outside a
+  session (scanning, connecting, backoff) every request is answered `"Not connected"` at once.
+- `exchange(packet)`: refuses bytes that are not allow-listed, writes, then waits up to
+  `REPLY_TIMEOUT` (3 s) for a `Reply`. Every `Data` that arrives meanwhile is decoded and sent
+  to the sink exactly as in the normal loop (readings keep flowing during an upload). A reply
+  not starting with the packet's `expect` fails with `"<step>: scale answered 60 02 07"`; no
+  reply fails with `"<step>: the scale did not answer"`. Steps are named `fast readings`,
+  `reset`, `select slot`, `recipe id`, `stage count`, `stage <i>`, `slow readings`, `commit`,
+  `finish`, `read slot <s>`. `Disconnected` fails the exchange; the request is answered
+  `"The scale disconnected"` and the session ends (status `Disconnected`, then scanning).
+- A `Reply` that arrives while nothing waits for one is logged and dropped.
+- **Upload (RCP-7, RCP-8):** refused with `"The scale is brewing"` if the last decoded
+  reading's guide step is `pour` or `wait`. Otherwise the packets of `encode_upload` run in
+  order, stopping at the first failure (no retries: a resent PKG packet could be stored
+  twice). After a failure past the first packet it sends `0e c8` (best effort: readings back
+  to 200 ms). Then, success or failure (unless disconnected), it reads the slot back. The
+  answer is the step's error after a failure; after a full sequence `Ok(())` only if the slot
+  holds the new id, else `"The scale did not store the recipe"`.
+- **ReadSlots (RCP-10):** three `encode_read_slot` exchanges (slots 1, 2, 3).
+
 ## Fake scale (`replay.rs`, `FakeScale`)
 
 - A test double that answers write commands like the real scale (RCP-7): CTL `60 <cmd> 00`,
@@ -35,7 +68,10 @@ backoff, then a new session.
   2 `01…`, 3 `03…`. `08 00` stores the pending id into the selected slot only if the count
   packet and all stage packets arrived, else `60 08 07`. `06` and `01 00 s` reset the pending
   upload. `fail_at` / `silent_at` (0-based write number) give status `07` / no reply.
-- Not wired to `ReplayLink` yet (comes with the `write` trait method).
+  A failed command (status `07`) changes nothing.
+- `ReplayLink` answers writes with one `FakeScale` (shared across sessions), sending the reply
+  as `LinkEvent::Reply` on the current session's channel, so uploads work with
+  `POURX_FAKE_SCALE`.
 
 ## Bluetooth (`blec_link.rs`)
 
@@ -48,10 +84,14 @@ backoff, then a new session.
 - `connect` (`link_up`): connects with a disconnect handler that sends
   `LinkEvent::Disconnected`, then subscribes to `ae810003` in service `ae811822…`. If the
   subscribe fails it disconnects before returning the error: a scale left connected stops
-  advertising, and the next scan would never find it. Never writes to the scale.
+  advertising, and the next scan would never find it.
+- `write` is not implemented yet: it returns `Err("not implemented")`, so requests over real
+  Bluetooth fail with `"<step>: not implemented"` and nothing is written to the scale.
 
 ## Tauri wiring (`lib.rs`)
 
 - Events: `scale://status` (payload `Status`) and `scale://reading` (payload `ReadingEvent`).
 - Command: `get_status() -> Status`, the last status sent.
+- Managed state `ScaleRequests(mpsc::Sender<Request>)`: the sending end of the supervisor's
+  request channel (capacity 4). No commands use it yet.
 - Logging: `env_logger`, default `info`; `RUST_LOG=pourx=debug` logs every reading.

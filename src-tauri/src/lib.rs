@@ -9,8 +9,9 @@ pub mod scale;
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::mpsc;
 
-use scale::{ReadingEvent, Sink, Status};
+use scale::{ReadingEvent, Request, Sink, Status};
 
 pub const EVENT_STATUS: &str = "scale://status";
 pub const EVENT_READING: &str = "scale://reading";
@@ -18,6 +19,9 @@ pub const EVENT_READING: &str = "scale://reading";
 /// The last status, so a reloaded frontend can catch up.
 #[derive(Clone)]
 struct LastStatus(Arc<Mutex<Status>>);
+
+/// Sends uploads and slot reads to the scale supervisor.
+pub struct ScaleRequests(pub mpsc::Sender<Request>);
 
 struct TauriSink {
     app: AppHandle,
@@ -59,6 +63,8 @@ pub fn run() {
         .setup(move |app| {
             let last = LastStatus(Arc::new(Mutex::new(Status::Scanning)));
             app.manage(last.clone());
+            let (requests_tx, requests) = mpsc::channel::<Request>(4);
+            app.manage(ScaleRequests(requests_tx));
             let sink = TauriSink {
                 app: app.handle().clone(),
                 last,
@@ -68,13 +74,13 @@ pub fn run() {
                 match fake.as_deref() {
                     Some("lgm") => {
                         log::info!("scale: POURX_FAKE_SCALE=lgm, replaying a light-guide brew");
-                        scale::run(replay::ReplayLink::lgm(), sink, clock).await
+                        scale::run(replay::ReplayLink::lgm(), sink, clock, requests).await
                     }
                     Some(_) => {
                         log::info!("scale: POURX_FAKE_SCALE=1, replaying the capture");
-                        scale::run(replay::ReplayLink::bundled(), sink, clock).await
+                        scale::run(replay::ReplayLink::bundled(), sink, clock, requests).await
                     }
-                    None => scale::run(blec_link::BlecLink, sink, clock).await,
+                    None => scale::run(blec_link::BlecLink, sink, clock, requests).await,
                 }
             });
             Ok(())
