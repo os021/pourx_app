@@ -43,11 +43,16 @@ go through `ScaleLink::write`; the scale's replies come back on the session's ev
 
 - While connected, the session loop `select!`s over link events and requests. Outside a
   session (scanning, connecting, backoff) every request is answered `"Not connected"` at once.
-- `exchange(packet)`: refuses bytes that are not allow-listed, writes, then waits up to
+- `exchange(packet)`: first handles events already waiting (readings forwarded, replies
+  logged and dropped, so an earlier reply is never taken as this write's answer), refuses
+  bytes that are not allow-listed, writes, then waits up to
   `REPLY_TIMEOUT` (3 s) for a `Reply`. Every `Data` that arrives meanwhile is decoded and sent
   to the sink exactly as in the normal loop (readings keep flowing during an upload). A reply
   not starting with the packet's `expect` fails with `"<step>: scale answered 60 02 07"`; no
-  reply fails with `"<step>: the scale did not answer"`. Steps are named `fast readings`,
+  reply fails with `"<step>: the scale did not answer"`, but only after listening up to
+  `LATE_REPLY_GRACE` (2 s) more for the late reply and dropping it (readings still forwarded).
+  A read-slot reply does not name its slot, so a late one taken by the next read would report
+  the wrong slot's id. Steps are named `fast readings`,
   `reset`, `select slot`, `recipe id`, `stage count`, `stage <i>`, `slow readings`, `commit`,
   `finish`, `read slot <s>`. `Disconnected` fails the exchange; the request is answered
   `"The scale disconnected"` and the session ends (status `Disconnected`, then scanning).

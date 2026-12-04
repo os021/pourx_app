@@ -5,6 +5,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use serde::Serialize;
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use ts_rs::TS;
@@ -20,6 +21,9 @@ const BACKOFF_START: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 /// How long one write waits for the scale's reply on CTL (RCP-7).
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
+/// After a timeout, how long the exchange keeps listening for the late reply so it is dropped
+/// instead of being taken as the answer to the next write.
+pub const LATE_REPLY_GRACE: Duration = Duration::from_secs(2);
 
 /// Connection state, as the frontend sees it.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
@@ -363,10 +367,46 @@ impl<L: ScaleLink, S: Sink> Conn<'_, L, S> {
         Ok(out)
     }
 
+    /// Handles the events already waiting, so a reply that came in before a write is never
+    /// taken as that write's answer: readings are forwarded, replies logged and dropped.
+    fn drain(&mut self) -> Result<(), Stop> {
+        loop {
+            match self.rx.try_recv() {
+                Ok(LinkEvent::Data(bytes)) => self.forward(&bytes),
+                Ok(LinkEvent::Reply(bytes)) => {
+                    log::warn!("scale: dropped stale reply {}", hex(&bytes));
+                }
+                Ok(LinkEvent::Disconnected) | Err(TryRecvError::Disconnected) => {
+                    return Err(Stop::Disconnected);
+                }
+                Err(TryRecvError::Empty) => return Ok(()),
+            }
+        }
+    }
+
+    /// After a timeout: waits up to `LATE_REPLY_GRACE` for the late reply and drops it,
+    /// forwarding readings meanwhile. A read-slot reply does not say which slot it is for, so
+    /// without this a late one could be reported as the next slot's id.
+    async fn swallow_late_reply(&mut self) -> Result<(), Stop> {
+        let deadline = Instant::now() + LATE_REPLY_GRACE;
+        loop {
+            match tokio::time::timeout_at(deadline, self.rx.recv()).await {
+                Err(_) => return Ok(()),
+                Ok(Some(LinkEvent::Data(bytes))) => self.forward(&bytes),
+                Ok(Some(LinkEvent::Reply(bytes))) => {
+                    log::warn!("scale: dropped late reply {}", hex(&bytes));
+                    return Ok(());
+                }
+                Ok(Some(LinkEvent::Disconnected) | None) => return Err(Stop::Disconnected),
+            }
+        }
+    }
+
     /// Writes one packet and waits up to `REPLY_TIMEOUT` for its reply, forwarding readings
     /// meanwhile. Only allow-listed bytes are written (RCP-11).
     async fn exchange(&mut self, p: &Packet) -> Result<Vec<u8>, Stop> {
         let step = step_name(p);
+        self.drain()?;
         if !is_allowed(p.char, &p.bytes) {
             return Err(Stop::Failed(format!(
                 "{step}: refused to write {}",
@@ -381,6 +421,7 @@ impl<L: ScaleLink, S: Sink> Conn<'_, L, S> {
         loop {
             match tokio::time::timeout_at(deadline, self.rx.recv()).await {
                 Err(_) => {
+                    self.swallow_late_reply().await?;
                     return Err(Stop::Failed(format!("{step}: the scale did not answer")));
                 }
                 Ok(Some(LinkEvent::Data(bytes))) => self.forward(&bytes),
@@ -476,6 +517,8 @@ mod tests {
         tx: Arc<Mutex<Option<mpsc::Sender<LinkEvent>>>>,
         /// The link drops right after this many writes instead of answering the last one.
         drop_after_writes: Option<usize>,
+        /// The reply to the write with this 1-based number comes after this delay instead.
+        slow_reply: Option<(usize, Duration)>,
     }
 
     impl FakeLink {
@@ -488,6 +531,7 @@ mod tests {
                 writes: Arc::default(),
                 tx: Arc::default(),
                 drop_after_writes: None,
+                slow_reply: None,
             }
         }
 
@@ -549,9 +593,13 @@ mod tests {
                     .answer(char, bytes)
                     .map(LinkEvent::Reply)
             };
+            let delay = match self.slow_reply {
+                Some((at, d)) if at == n => d,
+                _ => REPLY_DELAY,
+            };
             if let Some(event) = event {
                 tokio::spawn(async move {
-                    tokio::time::sleep(REPLY_DELAY).await;
+                    tokio::time::sleep(delay).await;
                     let _ = tx.send(event).await;
                 });
             }
@@ -766,7 +814,7 @@ mod tests {
         let mut link = FakeLink::new(vec![Ok(Some("A".into()))], vec![Ok(vec![])]);
         link.drop_after_writes = Some(3);
         let (rec, tx) = start(&link, 1000).await;
-        assert!(upload(&tx).await.is_err());
+        assert_eq!(upload(&tx).await, Err(DISCONNECTED.to_string()));
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(link.writes(), upload_bytes()[..3].to_vec());
         assert!(in_order(
@@ -789,6 +837,28 @@ mod tests {
             .map(|s| encode_read_slot(s).unwrap().bytes)
             .collect();
         assert_eq!(link.writes(), writes);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rcp_10_late_reply_not_taken_by_next_read() {
+        // The slot-1 reply of the first read arrives 50 ms after its timeout, while the second
+        // read (already queued) is waiting for its own slot-1 reply. The second read must get
+        // its own replies, never the stale one.
+        let mut link = FakeLink::connected(vec![]);
+        link.slow_reply = Some((1, REPLY_TIMEOUT + Duration::from_millis(50)));
+        let (_rec, tx) = start(&link, 1000).await;
+        let (done1, rx1) = oneshot::channel();
+        let (done2, rx2) = oneshot::channel();
+        tx.send(Request::ReadSlots { done: done1 }).await.unwrap();
+        tx.send(Request::ReadSlots { done: done2 }).await.unwrap();
+        let err = rx1.await.unwrap().unwrap_err();
+        assert!(err.contains("read slot 1"), "{err}");
+        let id = |first| {
+            let mut id = [0u8; 16];
+            id[0] = first;
+            Some(id)
+        };
+        assert_eq!(rx2.await.unwrap(), Ok([id(0x02), id(0x01), id(0x03)]));
     }
 
     #[tokio::test(start_paused = true)]
