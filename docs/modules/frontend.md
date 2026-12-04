@@ -148,8 +148,11 @@ checkbox stay (owner's request, 2026-11-26). A plain-mode reading switches back.
   whole seconds. A brew is learned only if it was seen from ready to done with every switch in
   order (ready→pour 0, pour s→wait/done s+1, wait s→pour s), no unknown step, no disconnect in
   between, and no missing value. Only factory recipes whose targets are unknown (Sour, Strong)
-  are learned, once, and only when the running slot holds that factory recipe; Balanced is built in and never stored or overwritten. "Forget" clears a
-  learned recipe so the next complete brew learns it again.
+  are learned, once, and only when the running slot holds that factory recipe; Balanced is
+  built in and never stored or overwritten. The decision is made once, on the brew's first
+  done reading: a slot picked or Brew pressed while the scale still shows done is for the next
+  brew and never relabels the finished one. "Forget" clears a learned recipe so the next
+  complete brew learns it again.
 - The wait countdown runs only when the app saw the pour→wait switch itself; otherwise "Wait".
 - **LG-5** Step index: pour at stage s → 2s, wait at stage s → 2s − 1, done → past the end.
 - **LG-6** Texts: "Start pouring", "Pour to {t} g" / "Pour (target not known yet)",

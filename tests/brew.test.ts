@@ -586,6 +586,31 @@ test("lg_4_learned_under_running_slot_after_pick", () => {
   expect(loadRecipes(storage).balanced).toEqual(BUILT_IN.balanced);
 });
 
+test("lg_4_pick_after_done_does_not_relearn_finished_brew", async () => {
+  // The owner's own recipe runs in slot 1; Sour (slot 3) is not learned yet.
+  const { brew, guide, storage } = scaleSetup([MINE.id, BALANCED_ID, SOUR_ID]);
+  brew.saveRecipe(MINE);
+  await brew.refreshSlots();
+  brew.pickSlot(1);
+  guide(0, guided(0, "ready", 0));
+  guide(10, guided(0, "pour", 1));
+  guide(29.8, guided(0, "pour", 10));
+  guide(30.4, guided(1, "wait", 10));
+  guide(30.4, guided(1, "wait", 40));
+  guide(120, guided(1, "pour", 60));
+  guide(149.8, guided(1, "pour", 80));
+  guide(150.3, guided(2, "wait", 80));
+  guide(150.3, guided(2, "wait", 85));
+  guide(249.8, guided(2, "pour", 115));
+  guide(250.2, guided(3, "done", 115));
+  expect(brew.runningSlot).toBe(1);
+  // Still at done, the owner picks the next recipe; the finished brew must not become Sour.
+  brew.pickSlot(3);
+  guide(250.2, guided(3, "done", 115));
+  guide(250.2, guided(3, "done", 115));
+  expect(loadRecipes(storage).sour.steps).toEqual([]);
+});
+
 test("rcp_9_brew_while_at_ready_uses_phone_slot", async () => {
   const { brew, guide, uploads, state } = scaleSetup();
   brew.saveRecipe(MINE);

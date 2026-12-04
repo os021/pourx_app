@@ -119,7 +119,7 @@ export class Brew {
   });
 
   #learner = new Learner();
-  #savedThisBrew = false;
+  #learnDecided = false;
 
   #recent: Sample[] = [];
   #storage: Storage | null;
@@ -178,7 +178,7 @@ export class Brew {
     }
     if (guide.step === "ready" && prev?.step !== "ready") {
       // A new light-guide brew: start from 0:00.
-      this.#savedThisBrew = false;
+      this.#learnDecided = false;
       this.runningUnknown = false;
       this.reset();
       const { phoneSlot, pickedSlot } = this.settings!;
@@ -207,15 +207,18 @@ export class Brew {
       this.waitStartMs = sawStart ? guide.timer_ms : null;
     }
     this.#learner.observe(guide, weightG);
-    const running = this.runningContent;
-    // Only factory recipes whose targets are still unknown are learned; known ones never drift.
-    if (guide.step === "done" && !this.#savedThisBrew && !this.runningUnknown && running.kind === "factory" && this.recipes[running.name].steps.length === 0) {
-      const name = running.name;
-      const learned = this.#learner.result(name);
-      if (learned) {
-        saveRecipe(this.#storage, learned);
-        this.recipes = { ...this.recipes, [learned.name]: learned };
-        this.#savedThisBrew = true;
+    // LG-4: decided once, on the brew's first done reading, for the recipe that ran. A slot
+    // picked (or Brew pressed) afterwards is for the next brew and never relabels this one.
+    if (guide.step === "done" && !this.#learnDecided) {
+      this.#learnDecided = true;
+      const running = this.runningContent;
+      // Only factory recipes whose targets are still unknown are learned; known ones never drift.
+      if (!this.runningUnknown && running.kind === "factory" && this.recipes[running.name].steps.length === 0) {
+        const learned = this.#learner.result(running.name);
+        if (learned) {
+          saveRecipe(this.#storage, learned);
+          this.recipes = { ...this.recipes, [learned.name]: learned };
+        }
       }
     }
   }
