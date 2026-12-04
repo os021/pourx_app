@@ -87,11 +87,14 @@ go through `ScaleLink::write`; the scale's replies come back on the session's ev
   Then it scans with `ScanFilter::Service(0x181d)` (the scale advertises the standard Weight
   Scale service), returns the first device named `POURX` (`pick_scale`), and stops the scan.
 - `connect` (`link_up`): connects with a disconnect handler that sends
-  `LinkEvent::Disconnected`, then subscribes to `ae810003` in service `ae811822…`. If the
-  subscribe fails it disconnects before returning the error: a scale left connected stops
+  `LinkEvent::Disconnected`, then subscribes to `ae810003` (weight, becomes `Data`) and then CTL `ae810001` (replies, becomes
+  `Reply`) in service `ae811822…`. Each session's closures capture that session's own sender,
+  so a stale session never receives replies. If either subscribe fails it disconnects before returning the error: a scale left connected stops
   advertising, and the next scan would never find it.
-- `write` is not implemented yet: it returns `Err("not implemented")`, so requests over real
-  Bluetooth fail with `"<step>: not implemented"` and nothing is written to the scale.
+- `write` sends to the characteristic by `Char`: CTL `ae810001` with response, PKG `ae810002`
+  without response. Only the supervisor's allow-listed packets reach it.
+- `lib.rs` exposes the `upload_recipe(slot, id, stages)` and `read_slots()` commands, which send a
+  `Request` and await its `oneshot` (`"Scale stopped"` if the supervisor dropped it).
 
 ## Tauri wiring (`lib.rs`)
 

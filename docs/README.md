@@ -5,7 +5,8 @@ official app. One codebase runs on Linux and iPhone (Tauri 2 + Svelte 5).
 
 It shows the live weight from the scale, tare, a brew timer (starts by itself when you start
 pouring), the flow rate (g/s) with a graph, and the brew ratio with target water and progress.
-It only listens to the scale; it never writes to it.
+It writes recipes to the scale, only through the verified upload and slot-read commands (see
+`recipe-editor.md`).
 
 ## Run on Linux
 

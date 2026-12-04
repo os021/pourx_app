@@ -9,12 +9,14 @@ pub mod scale;
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use scale::{ReadingEvent, Request, Sink, Status};
 
 pub const EVENT_STATUS: &str = "scale://status";
 pub const EVENT_READING: &str = "scale://reading";
+
+const SCALE_STOPPED: &str = "Scale stopped";
 
 /// The last status, so a reloaded frontend can catch up.
 #[derive(Clone)]
@@ -44,6 +46,40 @@ impl Sink for TauriSink {
 #[tauri::command]
 fn get_status(last: State<'_, LastStatus>) -> Status {
     last.0.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+#[tauri::command]
+async fn upload_recipe(
+    slot: u8,
+    id: String,
+    stages: Vec<protocol::Stage>,
+    requests: State<'_, ScaleRequests>,
+) -> Result<(), String> {
+    let id = protocol::id_from_hex(&id)?;
+    let (done, rx) = oneshot::channel();
+    requests
+        .0
+        .send(Request::Upload {
+            slot,
+            id,
+            stages,
+            done,
+        })
+        .await
+        .map_err(|_| SCALE_STOPPED.to_string())?;
+    rx.await.map_err(|_| SCALE_STOPPED.to_string())?
+}
+
+#[tauri::command]
+async fn read_slots(requests: State<'_, ScaleRequests>) -> Result<[Option<String>; 3], String> {
+    let (done, rx) = oneshot::channel();
+    requests
+        .0
+        .send(Request::ReadSlots { done })
+        .await
+        .map_err(|_| SCALE_STOPPED.to_string())?;
+    let ids = rx.await.map_err(|_| SCALE_STOPPED.to_string())??;
+    Ok(ids.map(|id| id.as_ref().map(protocol::id_to_hex)))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -85,7 +121,11 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_status])
+        .invoke_handler(tauri::generate_handler![
+            get_status,
+            upload_recipe,
+            read_slots
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

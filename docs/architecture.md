@@ -11,6 +11,9 @@
                                                                          │ flow/autostart/
                                                                          ▼ ratio/settings
                                                                     components
+
+ recipe editor ─invoke─▶ lib.rs commands ─Request─▶ scale::run ─▶ link.write ─▶ scale
+ (upload_recipe, read_slots)  (mpsc, oneshot reply)       (allow-list, ack)  (CTL / PKG)
 ```
 
 - **Rust owns Bluetooth.** Neither WebKitGTK nor WKWebView has Web Bluetooth.

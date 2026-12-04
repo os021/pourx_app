@@ -1,6 +1,7 @@
 //! The real `ScaleLink`, over Bluetooth LE (`tauri-plugin-blec`: BlueZ on Linux,
-//! CoreBluetooth on iOS). The only file that talks to Bluetooth. Listens only for now: `write`
-//! is not implemented yet, so nothing is ever written to the scale. See `docs/modules/scale.md`.
+//! CoreBluetooth on iOS). The only file that talks to Bluetooth. It subscribes to weight and
+//! CTL notifications and writes only what the supervisor asks (verified uploads and slot reads).
+//! See `docs/modules/scale.md`.
 
 use std::time::Duration;
 
@@ -10,6 +11,8 @@ use tauri_plugin_blec::OnDisconnectHandler;
 use tauri_plugin_blec::models::{AdapterState, BleDevice, ScanFilter};
 use tokio::sync::mpsc;
 use uuid::{Uuid, uuid};
+
+use tauri_plugin_blec::models::WriteType;
 
 use crate::protocol::Char;
 use crate::scale::{LinkEvent, ScaleLink};
@@ -22,6 +25,10 @@ pub const ADVERTISED_SERVICE: Uuid = uuid!("0000181d-0000-1000-8000-00805f9b34fb
 pub const SERVICE: Uuid = uuid!("ae811822-15a2-414b-9f8f-8097cc3870b6");
 /// Weight/status notifications (read + notify).
 pub const WEIGHT: Uuid = uuid!("ae810003-15a2-414b-9f8f-8097cc3870b6");
+/// Control characteristic: commands (write with response) and replies (notify).
+pub const CTL: Uuid = uuid!("ae810001-15a2-414b-9f8f-8097cc3870b6");
+/// Package characteristic: recipe packets (write without response).
+pub const PKG: Uuid = uuid!("ae810002-15a2-414b-9f8f-8097cc3870b6");
 
 /// The address of the first device named `POURX` (SCL-1). Never match by address: on iOS it is
 /// a per-phone UUID.
@@ -76,6 +83,16 @@ where
     Ok(())
 }
 
+/// Subscribes to weight, then CTL; stops at the first failure.
+pub async fn subscribe_both<W, C>(weight: W, ctl: C) -> Result<(), String>
+where
+    W: Future<Output = Result<(), String>>,
+    C: Future<Output = Result<(), String>>,
+{
+    weight.await?;
+    ctl.await
+}
+
 /// Bluetooth LE through `tauri-plugin-blec`'s global handler. The plugin must be registered
 /// before the supervisor starts.
 #[derive(Debug, Clone, Copy, Default)]
@@ -127,6 +144,8 @@ impl ScaleLink for BlecLink {
     async fn connect(&self, address: &str, tx: mpsc::Sender<LinkEvent>) -> Result<(), String> {
         let handler = tauri_plugin_blec::get_handler().map_err(err)?;
         let on_lost = tx.clone();
+        // Each session captures its own sender, so an old session can never receive replies.
+        let reply_tx = tx.clone();
         link_up(
             async {
                 handler
@@ -141,14 +160,24 @@ impl ScaleLink for BlecLink {
                     .map(|_| ())
                     .map_err(err)
             },
-            async {
-                handler
-                    .subscribe_to(address, WEIGHT, Some(SERVICE), move |data: Vec<u8>| {
-                        let _ = tx.try_send(LinkEvent::Data(data));
-                    })
-                    .await
-                    .map_err(err)
-            },
+            subscribe_both(
+                async {
+                    handler
+                        .subscribe_to(address, WEIGHT, Some(SERVICE), move |data: Vec<u8>| {
+                            let _ = tx.try_send(LinkEvent::Data(data));
+                        })
+                        .await
+                        .map_err(err)
+                },
+                async {
+                    handler
+                        .subscribe_to(address, CTL, Some(SERVICE), move |data: Vec<u8>| {
+                            let _ = reply_tx.try_send(LinkEvent::Reply(data));
+                        })
+                        .await
+                        .map_err(err)
+                },
+            ),
             || async {
                 if let Err(e) = handler.disconnect_device(address).await {
                     log::warn!("scale: disconnect after failed subscribe: {e}");
@@ -160,9 +189,17 @@ impl ScaleLink for BlecLink {
         Ok(())
     }
 
-    /// Not wired to Bluetooth yet: every request over the real link fails cleanly.
-    async fn write(&self, _address: &str, _char: Char, _bytes: &[u8]) -> Result<(), String> {
-        Err("not implemented".into())
+    /// CTL is written with response, PKG without.
+    async fn write(&self, address: &str, char: Char, bytes: &[u8]) -> Result<(), String> {
+        let handler = tauri_plugin_blec::get_handler().map_err(err)?;
+        let (uuid, kind) = match char {
+            Char::Ctl => (CTL, WriteType::WithResponse),
+            Char::Pkg => (PKG, WriteType::WithoutResponse),
+        };
+        handler
+            .send_data_to(address, uuid, Some(SERVICE), bytes, kind)
+            .await
+            .map_err(err)
     }
 }
 
@@ -235,6 +272,34 @@ mod tests {
         )
         .await;
         assert_eq!(r, Err("subscribe timed out".to_string()));
+        assert_eq!(cleaned.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn rcp_4_connect_subscribes_ctl() {
+        let cleaned = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&cleaned);
+        let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (o1, o2) = (Arc::clone(&order), Arc::clone(&order));
+        let r = link_up(
+            async { Ok::<(), String>(()) },
+            subscribe_both(
+                async move {
+                    o1.lock().unwrap().push("weight");
+                    Ok(())
+                },
+                async move {
+                    o2.lock().unwrap().push("ctl");
+                    Err("ctl subscribe failed".into())
+                },
+            ),
+            || async move {
+                c.fetch_add(1, Ordering::SeqCst);
+            },
+        )
+        .await;
+        assert_eq!(r, Err("ctl subscribe failed".to_string()));
+        assert_eq!(*order.lock().unwrap(), vec!["weight", "ctl"]);
         assert_eq!(cleaned.load(Ordering::SeqCst), 1);
     }
 
