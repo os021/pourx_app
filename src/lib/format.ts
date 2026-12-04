@@ -15,3 +15,6 @@ export const formatFlow = (f: number | null): string =>
 
 export const formatPercent = (p: number | null): string =>
   p === null ? "–" : `${Math.round(p * 100)} %`;
+
+/** Brew ratio as "1:16.7" (water per coffee, one decimal). */
+export const formatRatio = (r: number | null): string => (r === null ? "–" : `1:${r.toFixed(1)}`);

@@ -1,0 +1,44 @@
+import { expect, test } from "vitest";
+import { addStep, moveStep, removeStep, setKind } from "../src/lib/recipeEdit";
+import { formatRatio } from "../src/lib/format";
+import type { UserStep } from "../src/lib/userRecipes";
+
+const steps: UserStep[] = [
+  { kind: "pour", targetG: 40, seconds: 10 },
+  { kind: "wait", seconds: 30 },
+  { kind: "pour", targetG: 100, seconds: 20 },
+];
+
+test("ui_2_ratio_one_decimal", () => {
+  expect(formatRatio(250 / 15)).toBe("1:16.7");
+  expect(formatRatio(15)).toBe("1:15.0");
+  expect(formatRatio(null)).toBe("–");
+});
+
+test("ui_2_add_step", () => {
+  expect(addStep(steps, "pour")[3]).toEqual({ kind: "pour", targetG: 150, seconds: 10 });
+  expect(addStep(steps, "wait")[3]).toEqual({ kind: "wait", seconds: 10 });
+  expect(addStep([], "pour")[0]).toEqual({ kind: "pour", targetG: 50, seconds: 10 });
+});
+
+test("ui_2_remove_and_move_step", () => {
+  expect(removeStep(steps, 1)).toHaveLength(2);
+  expect(moveStep(steps, 0, 1).map((s) => s.kind)).toEqual(["wait", "pour", "pour"]);
+  expect(moveStep(steps, 0, -1)).toBe(steps);
+  expect(moveStep(steps, 2, 1)).toBe(steps);
+  expect(steps).toHaveLength(3);
+});
+
+test("ui_2_set_kind", () => {
+  expect(setKind(steps, 1, "stir")[1]).toEqual({ kind: "stir", seconds: 30 });
+  expect(setKind(steps, 1, "pour")[1]).toEqual({ kind: "pour", targetG: 90, seconds: 30 });
+  expect(setKind(steps, 0, "pour")).toBe(steps);
+});
+
+test("ui_2_same_recipe", async () => {
+  const { sameRecipe } = await import("../src/lib/recipeEdit");
+  const r = { id: "a", name: "x", doseG: 15, waterG: 100, steps };
+  expect(sameRecipe(r, structuredClone(r))).toBe(true);
+  expect(sameRecipe(r, { ...r, name: "y" })).toBe(false);
+  expect(sameRecipe(undefined, r)).toBe(false);
+});

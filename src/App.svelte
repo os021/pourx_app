@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import FlowGraph from "./components/FlowGraph.svelte";
   import GuidePanel from "./components/GuidePanel.svelte";
+  import RecipeList from "./components/RecipeList.svelte";
   import RatioPanel from "./components/RatioPanel.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import WeightDisplay from "./components/WeightDisplay.svelte";
@@ -15,6 +16,7 @@
       return null;
     }
   })();
+  let view = $state<"brew" | "recipes">("brew");
   const brew = createBrew(storage, undefined, tauriScaleApi);
 
   onMount(() => {
@@ -30,6 +32,13 @@
 
 <main>
   <StatusBar {brew} />
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected={view === "brew"} class:selected={view === "brew"} onclick={() => (view = "brew")}>Brew</button>
+    <button role="tab" aria-selected={view === "recipes"} class:selected={view === "recipes"} onclick={() => (view = "recipes")}>Recipes</button>
+  </div>
+  {#if view === "recipes"}
+    <RecipeList {brew} />
+  {:else}
   <WeightDisplay {brew} />
   {#if brew.guide}
     <GuidePanel {brew} />
@@ -51,6 +60,7 @@
     />
     Start the timer when I start pouring
   </label>
+  {/if}
 </main>
 
 <style>
@@ -62,6 +72,17 @@
     margin: 0 auto;
     padding: calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
       calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .tabs .selected {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
   }
   .controls {
     display: grid;
