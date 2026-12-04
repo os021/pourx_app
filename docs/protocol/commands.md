@@ -117,3 +117,6 @@ All 20 g coffee, 300 ml water, 92 °C. Per-pour amounts and target times:
 - **Balanced** (matches our captures): pour 40/10 s · bloom 30 s · pour 140/45 s · stop 5 s · pour 120/20 s
 - **Sour**: pour 40/10 s · bloom 30 s · then 30/5 s, 30/5 s, 30/5 s, 40/10 s, 40/10 s, 90/20 s with stops of 5, 10, 10, 10, 10 s
 - **Full bodied (Strong)**: pour 40/10 s · bloom 30 s · pour 80/15 s · stop 10 s · pour 60/10 s · stop 10 s · pour 60/10 s · stop 15 s · pour 60/10 s
+
+✅ 2026-12-04, app (branch `feature/recipe-editor`): the owner tested the recipe editor on the
+scale — upload from the app and brewing it in light-guide mode work ("It works").
