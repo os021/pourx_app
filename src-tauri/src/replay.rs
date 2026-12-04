@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
+use crate::protocol::{Char, RecipeId};
 use crate::scale::{LinkEvent, ScaleLink};
 
 /// The capture recorded from the owner's scale on 2026-11-25.
@@ -41,6 +42,103 @@ pub fn parse_capture(text: &str) -> Vec<(Duration, Vec<u8>)> {
         out.push((Duration::from_millis(ms - base), bytes));
     }
     out
+}
+
+/// A test double that answers writes like the real scale (RCP-7): it keeps four slot ids and
+/// stores an uploaded recipe only when the count packet and every stage packet arrived.
+pub struct FakeScale {
+    slots: [RecipeId; 4],
+    selected: Option<u8>,
+    pending: Option<RecipeId>,
+    expected_stages: Option<usize>,
+    stages_seen: usize,
+    writes: usize,
+    /// The write with this 0-based number gets status `07`.
+    pub fail_at: Option<usize>,
+    /// The write with this 0-based number gets no reply.
+    pub silent_at: Option<usize>,
+}
+
+impl FakeScale {
+    /// Slot 0 is all zeros; slots 1-3 start with `02`, `01`, `03` and are otherwise zero.
+    pub fn factory() -> Self {
+        let mut slots = [[0u8; 16]; 4];
+        slots[1][0] = 0x02;
+        slots[2][0] = 0x01;
+        slots[3][0] = 0x03;
+        Self {
+            slots,
+            selected: None,
+            pending: None,
+            expected_stages: None,
+            stages_seen: 0,
+            writes: 0,
+            fail_at: None,
+            silent_at: None,
+        }
+    }
+
+    fn reset_pending(&mut self) {
+        self.pending = None;
+        self.expected_stages = None;
+        self.stages_seen = 0;
+    }
+
+    /// Handles one write and returns the notification the scale would send, or `None` for none.
+    pub fn answer(&mut self, char: Char, bytes: &[u8]) -> Option<Vec<u8>> {
+        let n = self.writes;
+        self.writes += 1;
+        let mut status = 0x00;
+        let mut tail: Vec<u8> = Vec::new();
+        let head = match (char, bytes) {
+            (Char::Ctl, [cmd, rest @ ..]) => {
+                match (cmd, rest) {
+                    (0x06, _) => self.reset_pending(),
+                    (0x01, [0x00, s]) => {
+                        self.reset_pending();
+                        self.selected = Some(*s);
+                    }
+                    (0x07, [0x00, s, ..]) => {
+                        if let Some(id) = self.slots.get(usize::from(*s)) {
+                            tail.extend_from_slice(id);
+                        }
+                    }
+                    (0x08, _) => {
+                        let complete = self.expected_stages == Some(self.stages_seen);
+                        match (self.pending, self.selected, complete) {
+                            (Some(id), Some(s), true) if usize::from(s) < 4 => {
+                                self.slots[usize::from(s)] = id;
+                            }
+                            _ => status = 0x07,
+                        }
+                    }
+                    _ => {}
+                }
+                [0x60, *cmd]
+            }
+            (Char::Pkg, _) => {
+                match bytes {
+                    [0x00, 0x00, 0x10, id @ ..] => self.pending = id.try_into().ok(),
+                    [0x00, 0x01, 0x01, count] => self.expected_stages = Some(usize::from(*count)),
+                    [0x01, ..] => self.stages_seen += 1,
+                    _ => {}
+                }
+                tail.extend(bytes.iter().take(3));
+                [0x60, 0x02]
+            }
+            _ => return None,
+        };
+        if self.silent_at == Some(n) {
+            return None;
+        }
+        if self.fail_at == Some(n) {
+            status = 0x07;
+        }
+        let mut reply = head.to_vec();
+        reply.push(status);
+        reply.extend(tail);
+        Some(reply)
+    }
 }
 
 /// A `ScaleLink` that replays a capture at its recorded timing, looping forever.
@@ -96,6 +194,78 @@ impl ScaleLink for ReplayLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{
+        Char, RecipeId, Stage, StageKind, encode_read_slot, encode_upload, id_from_hex,
+        parse_slot_id,
+    };
+
+    fn upload_packets() -> (RecipeId, Vec<crate::protocol::Packet>) {
+        let id = id_from_hex("95d62a0ffa59498383a183fc027a76a9").unwrap();
+        let st = |kind, t, w| Stage {
+            kind,
+            time_s: t,
+            weight_g: w,
+        };
+        let stages = [
+            st(StageKind::Start, 0.0, 0.0),
+            st(StageKind::Pour, 10.0, 30.0),
+            st(StageKind::Wait, 20.0, 30.0),
+            st(StageKind::Pour, 35.0, 60.0),
+        ];
+        (id, encode_upload(1, &id, &stages).unwrap())
+    }
+
+    fn read_slot(f: &mut FakeScale, slot: u8) -> Option<RecipeId> {
+        let p = encode_read_slot(slot).unwrap();
+        parse_slot_id(&f.answer(p.char, &p.bytes).unwrap())
+    }
+
+    #[test]
+    fn rcp_7_fake_factory_ids() {
+        let mut f = FakeScale::factory();
+        assert_eq!(read_slot(&mut f, 0), Some([0; 16]));
+        let mut want = [0u8; 16];
+        for (slot, first) in [(1, 0x02), (2, 0x01), (3, 0x03)] {
+            want[0] = first;
+            assert_eq!(read_slot(&mut f, slot), Some(want));
+        }
+    }
+
+    #[test]
+    fn rcp_7_fake_stores_full_upload() {
+        let (id, packets) = upload_packets();
+        let mut f = FakeScale::factory();
+        for p in &packets {
+            let reply = f.answer(p.char, &p.bytes).unwrap();
+            assert!(reply.starts_with(&p.expect), "{:02x?}", p.bytes);
+        }
+        assert_eq!(read_slot(&mut f, 1), Some(id));
+    }
+
+    #[test]
+    fn rcp_7_fake_rejects_upload_without_count() {
+        let (_, packets) = upload_packets();
+        let mut f = FakeScale::factory();
+        for p in packets.iter().filter(|p| !p.bytes.starts_with(&[0, 1, 1])) {
+            let reply = f.answer(p.char, &p.bytes).unwrap();
+            if p.bytes == [0x08, 0x00] {
+                assert_eq!(reply, vec![0x60, 0x08, 0x07]);
+            }
+        }
+        let mut want = [0u8; 16];
+        want[0] = 0x02;
+        assert_eq!(read_slot(&mut f, 1), Some(want));
+    }
+
+    #[test]
+    fn rcp_7_fake_fail_and_silent_at() {
+        let mut f = FakeScale::factory();
+        f.fail_at = Some(1);
+        f.silent_at = Some(2);
+        assert_eq!(f.answer(Char::Ctl, &[0x06]), Some(vec![0x60, 0x06, 0x00]));
+        assert_eq!(f.answer(Char::Ctl, &[0x06]), Some(vec![0x60, 0x06, 0x07]));
+        assert_eq!(f.answer(Char::Ctl, &[0x06]), None);
+    }
     use tokio::time::Instant;
 
     const SAMPLE: &str = "   4.81 c3 ff 00 ff ff ff 00 00 00

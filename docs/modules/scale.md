@@ -28,6 +28,15 @@ backoff, then a new session.
 - **SCL-5** `POURX_FAKE_SCALE=1` replays the bundled plain-mode capture; `POURX_FAKE_SCALE=lgm` (LG-8) replays a complete Balanced light-guide brew at its recorded timing, looping
   (3 s gap), instead of using Bluetooth. The Bluetooth plugin is not registered in that mode.
 
+## Fake scale (`replay.rs`, `FakeScale`)
+
+- A test double that answers write commands like the real scale (RCP-7): CTL `60 <cmd> 00`,
+  slot read `60 07 00` + id, PKG `60 02 00` + first 3 bytes. Factory slots: 0 zeros, 1 `02…`,
+  2 `01…`, 3 `03…`. `08 00` stores the pending id into the selected slot only if the count
+  packet and all stage packets arrived, else `60 08 07`. `06` and `01 00 s` reset the pending
+  upload. `fail_at` / `silent_at` (0-based write number) give status `07` / no reply.
+- Not wired to `ReplayLink` yet (comes with the `write` trait method).
+
 ## Bluetooth (`blec_link.rs`)
 
 - `find`: calls `check_permissions(true)` (asks on Android; always true on Linux and iOS),
