@@ -1,7 +1,7 @@
 //! Decodes the PourX Oura notification on characteristic `ae810003`.
 //! See `docs/modules/protocol.md`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Length of every notification on `ae810003`.
@@ -115,6 +115,171 @@ pub fn decode(bytes: &[u8]) -> Result<Reading, DecodeError> {
         smart_mode: guide.is_some(),
         guide,
     })
+}
+
+/// A recipe's 16-byte identity (RCP-5).
+pub type RecipeId = [u8; 16];
+
+/// What a stage does (the byte after `08` in a stage packet).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export, export_to = "../../src/lib/types/")]
+pub enum StageKind {
+    Start,
+    Pour,
+    Wait,
+    Stir,
+}
+
+/// One stage of a recipe as the scale stores it: cumulative time and cumulative weight.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/types/")]
+pub struct Stage {
+    pub kind: StageKind,
+    pub time_s: f64,
+    pub weight_g: f64,
+}
+
+/// The two write characteristics: control (`ae810001`) and package (`ae810002`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Char {
+    Ctl,
+    Pkg,
+}
+
+/// One write and the prefix of the reply that means OK.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Packet {
+    pub char: Char,
+    pub bytes: Vec<u8>,
+    pub expect: Vec<u8>,
+}
+
+const MAX_TENTHS: f64 = 16_777_216.0;
+
+fn ctl(bytes: &[u8], expect: &[u8]) -> Packet {
+    Packet {
+        char: Char::Ctl,
+        bytes: bytes.to_vec(),
+        expect: expect.to_vec(),
+    }
+}
+
+fn tenths(x: f64, what: &str) -> Result<[u8; 3], String> {
+    if !x.is_finite() || x < 0.0 {
+        return Err(format!("{what} must be a non-negative number, got {x}"));
+    }
+    let t = (x * 10.0).round();
+    if t >= MAX_TENTHS {
+        return Err(format!("{what} {x} is too large"));
+    }
+    let b = (t as u32).to_le_bytes();
+    Ok([b[0], b[1], b[2]])
+}
+
+/// Encodes a recipe upload into slot 0-3 (RCP-6): the packets to write, in order.
+pub fn encode_upload(slot: u8, id: &RecipeId, stages: &[Stage]) -> Result<Vec<Packet>, String> {
+    if slot > 3 {
+        return Err(format!("slot must be 0-3, got {slot}"));
+    }
+    if !(2..=16).contains(&stages.len()) {
+        return Err(format!("need 2-16 stages, got {}", stages.len()));
+    }
+    let mut stage_packets = Vec::with_capacity(stages.len());
+    let mut prev: Option<&Stage> = None;
+    for (i, st) in stages.iter().enumerate() {
+        if (i == 0) != (st.kind == StageKind::Start) {
+            return Err("only the first stage may (and must) be a start stage".into());
+        }
+        let time = tenths(st.time_s, "time")?;
+        let weight = tenths(st.weight_g, "weight")?;
+        if let Some(p) = prev
+            && (st.time_s < p.time_s || st.weight_g < p.weight_g)
+        {
+            return Err(format!("stage {i} goes back in time or weight"));
+        }
+        prev = Some(st);
+        let mut b = vec![0x01, i as u8, 0x08, st.kind as u8, 0x00];
+        b.extend_from_slice(&time);
+        b.extend_from_slice(&weight);
+        stage_packets.push(Packet {
+            char: Char::Pkg,
+            bytes: b,
+            expect: vec![0x60, 0x02, 0x00, 0x01, i as u8, 0x08],
+        });
+    }
+    let mut header = vec![0x00, 0x00, 0x10];
+    header.extend_from_slice(id);
+    let mut out = vec![
+        ctl(&[0x0e, 0x32], &[0x60, 0x0e, 0x00]),
+        ctl(&[0x06], &[0x60, 0x06, 0x00]),
+        ctl(&[0x01, 0x00, slot], &[0x60, 0x01, 0x00]),
+        Packet {
+            char: Char::Pkg,
+            bytes: header,
+            expect: vec![0x60, 0x02, 0x00, 0x00, 0x00, 0x10],
+        },
+        Packet {
+            char: Char::Pkg,
+            bytes: vec![0x00, 0x01, 0x01, stages.len() as u8],
+            expect: vec![0x60, 0x02, 0x00, 0x00, 0x01, 0x01],
+        },
+    ];
+    out.extend(stage_packets);
+    out.push(ctl(&[0x0e, 0xc8], &[0x60, 0x0e, 0x00]));
+    out.push(ctl(&[0x08, 0x00], &[0x60, 0x08, 0x00]));
+    out.push(ctl(
+        &[0x0f, 0x01, 0x02, 0x00, 0x00, 0x04, 0x04],
+        &[0x60, 0x0f, 0x00],
+    ));
+    Ok(out)
+}
+
+/// The command that reads the id stored in slot 0-3 (RCP-10).
+pub fn encode_read_slot(slot: u8) -> Result<Packet, String> {
+    if slot > 3 {
+        return Err(format!("slot must be 0-3, got {slot}"));
+    }
+    Ok(ctl(&[0x07, 0x00, slot, 0x00, 0x00], &[0x60, 0x07, 0x00]))
+}
+
+/// Parses a slot-read reply: `60 07 00` and the 16-byte id.
+pub fn parse_slot_id(reply: &[u8]) -> Option<RecipeId> {
+    reply.strip_prefix(&[0x60, 0x07, 0x00])?.try_into().ok()
+}
+
+/// The write allow-list (RCP-11): true only for the bytes this module can produce.
+pub fn is_allowed(char: Char, bytes: &[u8]) -> bool {
+    match (char, bytes) {
+        (Char::Ctl, [0x0e, 0x32] | [0x06] | [0x0e, 0xc8] | [0x08, 0x00]) => true,
+        (Char::Ctl, [0x0f, 0x01, 0x02, 0x00, 0x00, 0x04, 0x04]) => true,
+        (Char::Ctl, [0x01, 0x00, s]) => *s <= 3,
+        (Char::Ctl, [0x07, 0x00, s, 0x00, 0x00]) => *s <= 3,
+        (Char::Pkg, [0x00, 0x00, 0x10, rest @ ..]) => rest.len() == 16,
+        (Char::Pkg, [0x00, 0x01, 0x01, n]) => (2..=16).contains(n),
+        (Char::Pkg, [0x01, i, 0x08, kind, 0x00, rest @ ..]) => {
+            bytes.len() == 11 && *i <= 15 && *kind <= 3 && rest.len() == 6
+        }
+        _ => false,
+    }
+}
+
+/// Lowercase hex of an id (32 characters).
+pub fn id_to_hex(id: &RecipeId) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Parses 32 hex characters (either case) into an id.
+pub fn id_from_hex(hex: &str) -> Result<RecipeId, String> {
+    if hex.len() != 32 || !hex.is_ascii() {
+        return Err(format!("id must be 32 hex characters, got {}", hex.len()));
+    }
+    let mut id = [0u8; 16];
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
+            .map_err(|_| "id contains a non-hex character".to_string())?;
+    }
+    Ok(id)
 }
 
 #[cfg(test)]
@@ -271,5 +436,237 @@ mod tests {
         let min = weights.iter().cloned().fold(f64::MAX, f64::min);
         assert_eq!(max, 283.5);
         assert_eq!(min, -182.8);
+    }
+
+    const ID: RecipeId = [
+        0x95, 0xd6, 0x2a, 0x0f, 0xfa, 0x59, 0x49, 0x83, 0x83, 0xa1, 0x83, 0xfc, 0x02, 0x7a, 0x76,
+        0xa9,
+    ];
+
+    fn st(kind: StageKind, time_s: f64, weight_g: f64) -> Stage {
+        Stage {
+            kind,
+            time_s,
+            weight_g,
+        }
+    }
+
+    fn sample() -> Vec<Stage> {
+        vec![
+            st(StageKind::Start, 0.0, 0.0),
+            st(StageKind::Pour, 10.0, 30.0),
+            st(StageKind::Wait, 20.0, 30.0),
+            st(StageKind::Pour, 35.0, 60.0),
+        ]
+    }
+
+    fn pk(char: Char, bytes: &[u8], expect: &[u8]) -> Packet {
+        Packet {
+            char,
+            bytes: bytes.to_vec(),
+            expect: expect.to_vec(),
+        }
+    }
+
+    #[test]
+    fn rcp_6_encodes_verified_upload() {
+        let ok = [0x60, 0x0e, 0x00];
+        let expected = vec![
+            pk(Char::Ctl, &[0x0e, 0x32], &ok),
+            pk(Char::Ctl, &[0x06], &[0x60, 0x06, 0x00]),
+            pk(Char::Ctl, &[0x01, 0x00, 0x01], &[0x60, 0x01, 0x00]),
+            pk(
+                Char::Pkg,
+                &[
+                    0x00, 0x00, 0x10, 0x95, 0xd6, 0x2a, 0x0f, 0xfa, 0x59, 0x49, 0x83, 0x83, 0xa1,
+                    0x83, 0xfc, 0x02, 0x7a, 0x76, 0xa9,
+                ],
+                &[0x60, 0x02, 0x00, 0x00, 0x00, 0x10],
+            ),
+            pk(
+                Char::Pkg,
+                &[0x00, 0x01, 0x01, 0x04],
+                &[0x60, 0x02, 0x00, 0x00, 0x01, 0x01],
+            ),
+            pk(
+                Char::Pkg,
+                &[
+                    0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                ],
+                &[0x60, 0x02, 0x00, 0x01, 0x00, 0x08],
+            ),
+            pk(
+                Char::Pkg,
+                &[
+                    0x01, 0x01, 0x08, 0x01, 0x00, 0x64, 0x00, 0x00, 0x2c, 0x01, 0x00,
+                ],
+                &[0x60, 0x02, 0x00, 0x01, 0x01, 0x08],
+            ),
+            pk(
+                Char::Pkg,
+                &[
+                    0x01, 0x02, 0x08, 0x02, 0x00, 0xc8, 0x00, 0x00, 0x2c, 0x01, 0x00,
+                ],
+                &[0x60, 0x02, 0x00, 0x01, 0x02, 0x08],
+            ),
+            pk(
+                Char::Pkg,
+                &[
+                    0x01, 0x03, 0x08, 0x01, 0x00, 0x5e, 0x01, 0x00, 0x58, 0x02, 0x00,
+                ],
+                &[0x60, 0x02, 0x00, 0x01, 0x03, 0x08],
+            ),
+            pk(Char::Ctl, &[0x0e, 0xc8], &ok),
+            pk(Char::Ctl, &[0x08, 0x00], &[0x60, 0x08, 0x00]),
+            pk(
+                Char::Ctl,
+                &[0x0f, 0x01, 0x02, 0x00, 0x00, 0x04, 0x04],
+                &[0x60, 0x0f, 0x00],
+            ),
+        ];
+        assert_eq!(encode_upload(1, &ID, &sample()), Ok(expected));
+    }
+
+    #[test]
+    fn rcp_6_refuses_bad_input() {
+        let s = sample;
+        assert!(encode_upload(4, &ID, &s()).is_err());
+        assert!(encode_upload(0, &ID, &s()[..1]).is_err());
+        let many: Vec<Stage> = (0..17)
+            .map(|i| {
+                st(
+                    if i == 0 {
+                        StageKind::Start
+                    } else {
+                        StageKind::Pour
+                    },
+                    f64::from(i),
+                    f64::from(i),
+                )
+            })
+            .collect();
+        assert!(encode_upload(0, &ID, &many).is_err());
+        assert!(encode_upload(0, &ID, &many[..16]).is_ok());
+        let mut v = s();
+        v[0].kind = StageKind::Pour;
+        assert!(encode_upload(0, &ID, &v).is_err());
+        let mut v = s();
+        v[3].time_s = 5.0;
+        assert!(encode_upload(0, &ID, &v).is_err());
+        let mut v = s();
+        v[3].weight_g = 10.0;
+        assert!(encode_upload(0, &ID, &v).is_err());
+        let mut v = s();
+        v[3].time_s = 1_677_721.6;
+        assert!(encode_upload(0, &ID, &v).is_err());
+        let mut v = s();
+        v[1].weight_g = -1.0;
+        assert!(encode_upload(0, &ID, &v).is_err());
+        let mut v = s();
+        v[2].kind = StageKind::Start;
+        assert!(encode_upload(0, &ID, &v).is_err());
+    }
+
+    #[test]
+    fn rcp_6_rounds_tenths() {
+        let v = vec![
+            st(StageKind::Start, 0.0, 0.0),
+            st(StageKind::Pour, 12.34, 0.05),
+        ];
+        let p = encode_upload(0, &ID, &v).unwrap();
+        assert_eq!(p[6].bytes[5..], [0x7b, 0x00, 0x00, 0x01, 0x00, 0x00]);
+    }
+
+    #[test]
+    fn rcp_10_read_slot() {
+        assert_eq!(
+            encode_read_slot(3),
+            Ok(pk(
+                Char::Ctl,
+                &[0x07, 0x00, 0x03, 0x00, 0x00],
+                &[0x60, 0x07, 0x00]
+            ))
+        );
+        assert!(encode_read_slot(4).is_err());
+        let mut reply = vec![0x60, 0x07, 0x00];
+        reply.extend_from_slice(&ID);
+        assert_eq!(parse_slot_id(&reply), Some(ID));
+        reply[2] = 0x07;
+        assert_eq!(parse_slot_id(&reply), None);
+        assert_eq!(
+            parse_slot_id(&[0x60, 0x07, 0x00, 1, 2, 3, 4, 5, 6, 7]),
+            None
+        );
+    }
+
+    #[test]
+    fn rcp_11_everything_produced_is_allowed() {
+        let kinds = [
+            StageKind::Pour,
+            StageKind::Wait,
+            StageKind::Stir,
+            StageKind::Pour,
+        ];
+        for slot in 0..=3 {
+            let p = encode_read_slot(slot).unwrap();
+            assert!(is_allowed(p.char, &p.bytes));
+            for n in [2usize, 4, 16] {
+                let stages: Vec<Stage> = (0..n)
+                    .map(|i| {
+                        let kind = if i == 0 {
+                            StageKind::Start
+                        } else {
+                            kinds[i % kinds.len()]
+                        };
+                        st(kind, i as f64, i as f64)
+                    })
+                    .collect();
+                for p in encode_upload(slot, &ID, &stages).unwrap() {
+                    assert!(is_allowed(p.char, &p.bytes), "{:02x?}", p.bytes);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rcp_11_rejects_other_bytes() {
+        let bad_ctl: [&[u8]; 4] = [
+            &[0x0c, 0x06, 0x03, 0xff],
+            &[
+                0x0f, 0x01, 0x04, 0x01, 0x01, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x03, 0x01,
+            ],
+            &[0x07, 0x00, 0x04, 0x00, 0x00],
+            &[],
+        ];
+        for b in bad_ctl {
+            assert!(!is_allowed(Char::Ctl, b), "{b:02x?}");
+        }
+        let mut t4 = vec![0x01, 0x00, 0x08, 0x04, 0x00];
+        t4.extend_from_slice(&[0; 6]);
+        assert!(!is_allowed(Char::Pkg, &t4));
+        let mut short = vec![0x00, 0x00, 0x10];
+        short.extend_from_slice(&[0; 15]);
+        assert!(!is_allowed(Char::Pkg, &short));
+        assert!(!is_allowed(Char::Pkg, &[]));
+        assert!(!is_allowed(Char::Pkg, &[0x00, 0x01, 0x01, 0x01]));
+        assert!(!is_allowed(Char::Pkg, &[0x00, 0x01, 0x01, 0x11]));
+        // Right bytes, wrong characteristic.
+        assert!(!is_allowed(Char::Pkg, &[0x0e, 0x32]));
+        assert!(!is_allowed(Char::Ctl, &[0x00, 0x01, 0x01, 0x04]));
+        let mut ok = vec![0x01, 0x00, 0x08, 0x03, 0x00];
+        ok.extend_from_slice(&[0; 6]);
+        assert!(is_allowed(Char::Pkg, &ok));
+        assert!(!is_allowed(Char::Ctl, &ok));
+    }
+
+    #[test]
+    fn rcp_5_hex_roundtrip() {
+        let hex = id_to_hex(&ID);
+        assert_eq!(hex, "95d62a0ffa59498383a183fc027a76a9");
+        assert_eq!(id_from_hex(&hex), Ok(ID));
+        assert_eq!(id_from_hex(&hex.to_uppercase()), Ok(ID));
+        assert!(id_from_hex(&hex[..31]).is_err());
+        assert!(id_from_hex(&"zz".repeat(16)).is_err());
+        assert!(id_from_hex("").is_err());
     }
 }

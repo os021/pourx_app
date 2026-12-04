@@ -27,6 +27,27 @@ for the Balanced recipe and the step sequence.
 
 `Reading`, `Trend`, `Guide`, `GuideStep` and `Pace` are exported to `src/lib/types/` by ts-rs.
 
+## Writing recipes (RCP-5, 6, 10, 11)
+
+`protocol.rs` also builds the bytes the app writes to the scale: CTL = `ae810001`, PKG = `ae810002`.
+Verified on the scale 2026-12-04 (`docs/protocol/commands.md`). It is pure: `scale.rs` sends
+the packets and checks each reply against `Packet.expect` (the OK-reply prefix).
+
+- **RCP-5** `RecipeId` is 16 bytes; `id_to_hex` / `id_from_hex` convert to 32 hex characters
+  (either case accepted; anything else is `Err`).
+- **RCP-6** `encode_upload(slot 0-3, id, stages)` gives, in order: CTL `0e 32`, `06`, `01 00 <slot>`;
+  PKG `00 00 10 <id>`, `00 01 01 <n>`, then per stage `01 <i> 08 <kind> 00 <time> <weight>`
+  (kind: start 0, pour 1, wait 2, stir 3; time and weight are `round(x*10)` as u24 little-endian,
+  round half away from zero); CTL `0e c8`, `08 00`, `0f 01 02 00 00 04 04`. `Err` for a slot above 3,
+  fewer than 2 or more than 16 stages, a first stage that is not `Start`, a `Start` later on, time or
+  weight that decreases, negative or non-finite values, or tenths of 2^24 or more.
+- **RCP-10** `encode_read_slot(slot)` is CTL `07 00 <slot> 00 00`, expecting `60 07 00`;
+  `parse_slot_id` reads `60 07 00` + 16 bytes, anything else is `None`.
+- **RCP-11** `is_allowed(char, bytes)` is true only for the bytes above (and the slot read),
+  on the right characteristic. Everything else (brightness, calibration, DFU) is refused.
+
+`Stage` and `StageKind` are exported to `src/lib/types/` by ts-rs.
+
 ## Not yet known
 
 - `ae810001` (write + notify) and `ae810002` (write without response) are probably the
