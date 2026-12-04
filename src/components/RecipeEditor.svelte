@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Brew } from "../lib/brew.svelte";
   import { formatRatio, formatTime } from "../lib/format";
-  import { addStep, moveStep, removeStep, sameRecipe, setKind } from "../lib/recipeEdit";
+  import { addStep, canSend, moveStep, removeStep, sameRecipe, savedAfter, setKind } from "../lib/recipeEdit";
   import { ratioOf, totalSeconds, validate, type UserRecipe } from "../lib/userRecipes";
   import SlotPicker from "./SlotPicker.svelte";
 
@@ -12,6 +12,13 @@
   let draft = $state<UserRecipe>(structuredClone($state.snapshot(recipe)));
   const problems = $derived(validate(draft));
   const unchanged = $derived(sameRecipe(brew.userRecipes.find((r) => r.id === draft.id), $state.snapshot(draft)));
+
+  function save() {
+    const before = brew.userRecipes;
+    brew.saveRecipe($state.snapshot(draft));
+    const saved = savedAfter(before, brew.userRecipes, draft.id);
+    if (saved) draft = structuredClone($state.snapshot(saved));
+  }
 
   const num = (v: string): number => (v.trim() === "" ? NaN : Number(v.replace(",", ".")));
 </script>
@@ -74,13 +81,13 @@
   {/if}
 
   <div class="row">
-    <button class="primary" disabled={problems.length > 0} onclick={() => { brew.saveRecipe($state.snapshot(draft)); onclose(); }}>Save</button>
-    <button onclick={onclose}>Cancel</button>
+    <button class="primary" disabled={problems.length > 0} onclick={save}>Save</button>
+    <button onclick={onclose}>{unchanged ? "Done" : "Cancel"}</button>
   </div>
 
-  <SlotPicker {brew} recipeId={draft.id} valid={problems.length === 0 && unchanged} />
+  <SlotPicker {brew} recipeId={draft.id} valid={canSend(problems.length === 0, unchanged, true)} />
   {#if problems.length === 0 && !unchanged}
-    <p class="hint">Save first, then edit again to send exactly what is saved.</p>
+    <p class="hint">Save to send.</p>
   {/if}
 </section>
 

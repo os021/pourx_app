@@ -20,7 +20,7 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `recipes.ts` | `Recipe`, `Step`, `BUILT_IN` (Balanced), `Learner`, `targetFrom`, `loadRecipes`, `saveRecipe` (key `pourx.recipes`) |
 | `userRecipes.ts` | `UserRecipe`, `UserStep`, `template`, `FACTORY_TEMPLATES`, `validate`, `toStages`, `ratioOf`, `totalSeconds`, `newId`, `withEdits`, `load/saveUserRecipes` (key `pourx.userRecipes`), `loadKnownIds`, `rememberId` (key `pourx.knownIds`). RCP-1 model + tolerant storage; RCP-2 validation (1-15 alternating pour/pause steps, increasing targets, last = water, 1-600 s, 0.1 g multiples); RCP-3 template; RCP-4 stages; RCP-5 new id only when steps change |
 | `slots.ts` | `Slot`, `FACTORY_IDS`, `SlotContent`, `slotContent`, `slotLabel`, `assumedSlot`, `matchSlot`, `guideSteps`. RCP-9 assumed slot = phone slot if Brew pressed ≤ 10 min ago, else the picked one; RCP-10 slot contents (user current/old version, factory, other, unread) and the running recipe = the unique slot whose first pour target fits the weight jump |
-| `recipeEdit.ts` | `addStep`, `removeStep`, `moveStep`, `setKind`, `sameRecipe` — pure step-list edits for the editor; `validate` judges the result |
+| `recipeEdit.ts` | `addStep`, `removeStep`, `moveStep`, `setKind`, `sameRecipe`, `savedAfter`, `canSend` — pure step-list edits for the editor; `validate` judges the result |
 | `guide.ts` | `guideView(guide, weightG, recipe: Pick<Recipe, "steps">, waitStartMs)`, `stepIndex` — the light-guide text |
 | `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now, api)`, `ScaleApi`, `UploadState` — the brew state the screen shows |
 | `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status`, and `brew.refreshSlots()` on every `connected` status (RCP-10); `tauriScaleApi` — `upload` → `upload_recipe { slot, id, stages }`, `readSlots` → `read_slots` |
@@ -77,17 +77,19 @@ notch, follows the system light/dark setting.
 above, unchanged). Recipes shows `RecipeList`, or `RecipeEditor` while editing:
 
 - `RecipeList`: "On the scale" (slots 1-3 with `slotLabel`) and the "Phone slot" 1/2/3 control
-  (`setPhoneSlot`); per recipe name, dose → water, ratio, an "on scale: n" badge, Brew (needs
+  (`setPhoneSlot`); per recipe name, dose → water, ratio, an "on scale: n" badge, Brew (shows "Replaces recipe n: {content}" unless the phone slot already holds it; needs
   `canUpload` and a valid recipe; afterwards "On the scale: press circle, select recipe {n},
   press circle to start."), Edit, Delete (second tap "Really delete?" confirms). New recipe
   (dose/water, default 15/250, `template`) and "From factory recipe" (Strong/Balanced/Sour,
   20 g → 300 g, `FACTORY_TEMPLATES`, new id).
 - `RecipeEditor`: works on a copy; name, dose, water, live ratio and total time, steps (kind,
   target, seconds, move up/down, remove), add pour / add pause, `validate` messages. Save
-  (disabled while invalid) calls `saveRecipe` and closes; Cancel drops the copy.
+  (disabled while invalid) calls `saveRecipe` and keeps the editor open, rebasing the draft on the
+  saved result (`savedAfter`; the id changes when the steps did); the other button is Cancel while
+  there are unsaved edits and Done once saved.
 - `SlotPicker`: three buttons, each showing the slot's current content; enabled only when
-  `canUpload`, the recipe is valid and the draft equals the saved recipe (otherwise "Save
-  first"). Shows upload state (sending / sent / failed with message).
+  `canUpload`, the recipe is valid and the draft equals the saved recipe (otherwise "Save to
+  send."; `canSend`). Shows upload state (sending / sent / failed with message).
 
 - **UI-2** Recipes screen as above; components only display and forward clicks.
 

@@ -81,6 +81,9 @@
       {#if onScale(r.id).length > 0}
         <span class="badge">on scale: {onScale(r.id).join(", ")}</span>
       {/if}
+      {#if brew.slotIds[brew.settings!.phoneSlot - 1] !== r.id}
+        <span class="muted">Replaces recipe {brew.settings!.phoneSlot}: {slotLabel(brew.slots[brew.settings!.phoneSlot - 1])}</span>
+      {/if}
       <div class="row">
         <button class="primary" disabled={!brew.canUpload || validate(r).length > 0} onclick={() => brewIt(r.id)}>Brew</button>
         <button onclick={() => (editing = r)}>Edit</button>

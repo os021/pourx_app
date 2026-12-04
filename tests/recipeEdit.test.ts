@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { addStep, moveStep, removeStep, setKind } from "../src/lib/recipeEdit";
+import { addStep, canSend, moveStep, removeStep, sameRecipe, savedAfter, setKind } from "../src/lib/recipeEdit";
 import { formatRatio } from "../src/lib/format";
 import type { UserStep } from "../src/lib/userRecipes";
 
@@ -35,10 +35,21 @@ test("ui_2_set_kind", () => {
   expect(setKind(steps, 0, "pour")).toBe(steps);
 });
 
-test("ui_2_same_recipe", async () => {
-  const { sameRecipe } = await import("../src/lib/recipeEdit");
+test("ui_2_same_recipe", () => {
   const r = { id: "a", name: "x", doseG: 15, waterG: 100, steps };
   expect(sameRecipe(r, structuredClone(r))).toBe(true);
   expect(sameRecipe(r, { ...r, name: "y" })).toBe(false);
   expect(sameRecipe(undefined, r)).toBe(false);
+});
+
+test("ui_2_saved_after_and_can_send", () => {
+  const a = { id: "a", name: "x", doseG: 15, waterG: 100, steps };
+  const b = { ...a, id: "b" };
+  expect(savedAfter([a], [a], "a")).toBe(a);
+  expect(savedAfter([a], [b], "a")).toBe(b);
+  expect(savedAfter([], [a], "a")).toBe(a);
+  expect(canSend(true, true, true)).toBe(true);
+  expect(canSend(true, false, true)).toBe(false);
+  expect(canSend(false, true, true)).toBe(false);
+  expect(canSend(true, true, false)).toBe(false);
 });

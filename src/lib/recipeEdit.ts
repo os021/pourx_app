@@ -40,3 +40,12 @@ export function setKind(steps: UserStep[], i: number, kind: UserStep["kind"]): U
 /** True when the draft is exactly what is saved (so sending it to the scale sends what is saved). */
 export const sameRecipe = (a: UserRecipe | undefined, b: UserRecipe): boolean =>
   a !== undefined && JSON.stringify(a) === JSON.stringify(b);
+
+/** The recipe `saveRecipe` stored for a draft: same id, or (steps changed) the one id that is new. */
+export function savedAfter(before: UserRecipe[], after: UserRecipe[], draftId: string): UserRecipe | undefined {
+  const known = new Set(before.map((r) => r.id));
+  return after.find((r) => r.id === draftId) ?? after.find((r) => !known.has(r.id));
+}
+
+/** Send is allowed for a valid draft equal to the saved recipe, when the scale accepts uploads. */
+export const canSend = (valid: boolean, unchanged: boolean, canUpload: boolean): boolean => valid && unchanged && canUpload;
