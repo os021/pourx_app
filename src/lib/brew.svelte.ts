@@ -9,14 +9,40 @@ import { guideView } from "./guide";
 import { BUILT_IN, forgetRecipe, Learner, loadRecipes, saveRecipe, type RecipeName } from "./recipes";
 import { progress, targetWater } from "./ratio";
 import { load, save, type Settings } from "./settings";
+import { assumedSlot, guideSteps, matchSlot, slotContent, type Slot, type SlotContent } from "./slots";
 import { net } from "./tare";
 import { elapsedMs, idle, reset, start, stop, type Timer } from "./timer";
 import type { Guide } from "./types/Guide";
 import type { ReadingEvent } from "./types/ReadingEvent";
+import type { Stage } from "./types/Stage";
 import type { Status } from "./types/Status";
+import {
+  loadKnownIds,
+  loadUserRecipes,
+  newId,
+  rememberId,
+  saveUserRecipes,
+  toStages,
+  validate,
+  withEdits,
+  type KnownIds,
+  type UserRecipe,
+} from "./userRecipes";
 
 /** One point of the flow graph: time into the brew and flow at that moment. */
 export type GraphPoint = { elapsedMs: number; flow: number };
+
+/** The scale's recipe commands (`tauriScaleApi` in `scale.ts`); rejections carry a message. */
+export type ScaleApi = {
+  upload(slot: number, id: string, stages: Stage[]): Promise<void>;
+  readSlots(): Promise<(string | null)[]>;
+};
+
+export type UploadState =
+  | { state: "idle" }
+  | { state: "sending"; slot: Slot }
+  | { state: "ok"; slot: Slot }
+  | { state: "failed"; slot: Slot; message: string };
 
 /** 20 minutes of readings at about 5 per second. */
 const GRAPH_MAX_POINTS = 6000;
@@ -35,6 +61,17 @@ export class Brew {
   recipes = $state(loadRecipes(null));
   /** The scale timer when the current wait began, for the countdown. */
   waitStartMs = $state<number | null>(null);
+  /** The owner's recipes (RCP-1). */
+  userRecipes = $state<UserRecipe[]>([]);
+  /** Every id the app gave a recipe, current or not (RCP-5). */
+  knownIds = $state<KnownIds>({});
+  /** The ids in the scale's slots 1–3 as last read; null = not read (RCP-10). */
+  slotIds = $state<(string | null)[]>([null, null, null]);
+  upload = $state<UploadState>({ state: "idle" });
+  /** When Brew last sent / confirmed the phone slot's recipe (frontend clock), for RCP-9. */
+  brewPressedAtMs = $state<number | null>(null);
+  /** The slot assumed (or matched) at the last ready; null before any ready (RCP-9). */
+  #assumedSlot = $state<Slot | null>(null);
 
   connected = $derived(this.status.state === "connected");
   netG = $derived(this.rawG === null ? null : net(this.rawG, this.offset));
@@ -44,9 +81,20 @@ export class Brew {
   shownG = $derived(this.guide ? this.rawG : this.netG);
   /** The app's timer in both modes; in light-guide mode it starts with the scale's first pour. */
   shownTimerMs = $derived(this.elapsedMs);
+  slots = $derived<SlotContent[]>(this.slotIds.map((id) => slotContent(id, this.knownIds, this.userRecipes)));
+  /** The slot whose recipe the scale is running: before any ready, the picked one (RCP-9). */
+  runningSlot = $derived<Slot>(this.#assumedSlot ?? this.settings!.pickedSlot);
+  runningContent = $derived<SlotContent>(this.slots[this.runningSlot - 1]);
+  /** RCP-8: connected, not mid-brew, one upload at a time. */
+  canUpload = $derived(
+    this.connected &&
+      this.guide?.step !== "pour" &&
+      this.guide?.step !== "wait" &&
+      this.upload.state !== "sending",
+  );
   view = $derived(
     this.guide && this.rawG !== null
-      ? guideView(this.guide, this.rawG, this.recipes[this.settings!.recipe], this.waitStartMs)
+      ? guideView(this.guide, this.rawG, { steps: guideSteps(this.runningContent, this.recipes) }, this.waitStartMs)
       : null,
   );
 
@@ -56,12 +104,16 @@ export class Brew {
   #recent: Sample[] = [];
   #storage: Storage | null;
   #now: () => number;
+  #api: ScaleApi | null;
 
-  constructor(storage: Storage | null, now: () => number) {
+  constructor(storage: Storage | null, now: () => number, api: ScaleApi | null) {
     this.#storage = storage;
     this.#now = now;
+    this.#api = api;
     this.settings = load(storage);
     this.recipes = loadRecipes(storage);
+    this.userRecipes = loadUserRecipes(storage);
+    this.knownIds = loadKnownIds(storage);
   }
 
   onStatus(s: Status) {
@@ -74,9 +126,10 @@ export class Brew {
     // One clock for timer and flow: arrival time on the frontend clock.
     const t = this.#now();
     const { weight_g, trend } = e.reading;
+    const beforeG = this.rawG;
     this.rawG = weight_g;
     const g = net(weight_g, this.offset);
-    this.#onGuide(e.reading.guide, weight_g, t);
+    this.#onGuide(e.reading.guide, beforeG, weight_g, t);
 
     if (!this.guide && shouldAutoStart(this.settings!.autoStart, this.timer, g, trend)) {
       this.timer = start(this.timer, t);
@@ -94,7 +147,7 @@ export class Brew {
   }
 
   /** Tracks the light guide, learns the recipe, and saves it when the brew is done (LG-4). */
-  #onGuide(guide: Guide | null, weightG: number, t: number) {
+  #onGuide(guide: Guide | null, beforeG: number | null, weightG: number, t: number) {
     const prev = this.guide;
     this.guide = guide;
     if (!guide) {
@@ -105,6 +158,13 @@ export class Brew {
       // A new light-guide brew: start from 0:00.
       this.#savedThisBrew = false;
       this.reset();
+      const { phoneSlot, pickedSlot } = this.settings!;
+      this.#assumedSlot = assumedSlot(phoneSlot, this.brewPressedAtMs, this.#now(), pickedSlot);
+    }
+    // RCP-9: the first pour→wait switch tells which slot runs, if exactly one first target fits.
+    if (prev?.step === "pour" && prev.stage === 0 && guide.step === "wait" && guide.stage === 1 && beforeG !== null) {
+      const matched = matchSlot(this.slots, this.recipes, beforeG, weightG);
+      if (matched !== null) this.#assumedSlot = matched;
     }
     // The app's timer starts with the scale's first pour (LG-7) and runs on after the scale's
     // done, through the drawdown, until Stop.
@@ -118,9 +178,10 @@ export class Brew {
       this.waitStartMs = sawStart ? guide.timer_ms : null;
     }
     this.#learner.observe(guide, weightG);
-    const name = this.settings!.recipe;
-    // Only recipes whose targets are still unknown are learned; known ones never drift.
-    if (guide.step === "done" && !this.#savedThisBrew && this.recipes[name].steps.length === 0) {
+    const running = this.runningContent;
+    // Only factory recipes whose targets are still unknown are learned; known ones never drift.
+    if (guide.step === "done" && !this.#savedThisBrew && running.kind === "factory" && this.recipes[running.name].steps.length === 0) {
+      const name = running.name;
       const learned = this.#learner.result(name);
       if (learned) {
         saveRecipe(this.#storage, learned);
@@ -130,8 +191,75 @@ export class Brew {
     }
   }
 
-  setRecipe(recipe: RecipeName) {
-    this.#update({ recipe });
+  /** The slot picked in the guide panel (RCP-9). */
+  pickSlot(pickedSlot: Slot) {
+    this.#update({ pickedSlot });
+  }
+
+  /** The slot Brew sends to (RCP-12). */
+  setPhoneSlot(phoneSlot: Slot) {
+    this.#update({ phoneSlot });
+  }
+
+  /** Saves a new or edited recipe; changed steps give it a new id, the old one stays known (RCP-5). */
+  saveRecipe(r: UserRecipe) {
+    const saved = this.userRecipes.find((x) => x.id === r.id);
+    if (!saved) {
+      this.#setRecipes([...this.userRecipes, r]);
+      return;
+    }
+    const next = withEdits(saved, r, () => newId());
+    // A slot may still hold the old id: keep its steps so it shows "(old version)".
+    this.knownIds = rememberId(this.#storage, this.knownIds, saved);
+    this.knownIds = rememberId(this.#storage, this.knownIds, next);
+    this.#setRecipes(this.userRecipes.map((x) => (x.id === saved.id ? next : x)));
+  }
+
+  deleteRecipe(id: string) {
+    this.#setRecipes(this.userRecipes.filter((r) => r.id !== id));
+  }
+
+  /** Sends a recipe to a slot, then re-reads the slots (RCP-4, RCP-8, RCP-10). */
+  async sendToSlot(id: string, slot: Slot): Promise<boolean> {
+    const r = this.userRecipes.find((x) => x.id === id);
+    if (!r || validate(r).length > 0 || !this.canUpload || !this.#api) return false;
+    this.knownIds = rememberId(this.#storage, this.knownIds, r);
+    this.upload = { state: "sending", slot };
+    let ok = false;
+    try {
+      await this.#api.upload(slot, r.id, toStages(r));
+      this.upload = { state: "ok", slot };
+      ok = true;
+    } catch (e) {
+      this.upload = { state: "failed", slot, message: e instanceof Error ? e.message : String(e) };
+    }
+    await this.refreshSlots();
+    return ok;
+  }
+
+  /** Brew: puts the recipe in the phone slot (unless it is already there) and remembers when (RCP-9). */
+  async brewRecipe(id: string) {
+    const r = this.userRecipes.find((x) => x.id === id);
+    if (!r || validate(r).length > 0 || !this.canUpload || !this.#api) return;
+    const slot = this.settings!.phoneSlot;
+    if (this.slotIds[slot - 1] !== id && !(await this.sendToSlot(id, slot))) return;
+    this.brewPressedAtMs = this.#now();
+  }
+
+  /** Reads the three slot ids; a failed read keeps the last ones (RCP-10). */
+  async refreshSlots() {
+    if (!this.#api) return;
+    try {
+      const ids = await this.#api.readSlots();
+      this.slotIds = [0, 1, 2].map((i) => (typeof ids[i] === "string" ? ids[i]!.toLowerCase() : null));
+    } catch {
+      // Not connected or no answer: the list keeps what it showed.
+    }
+  }
+
+  #setRecipes(list: UserRecipe[]) {
+    this.userRecipes = list;
+    saveUserRecipes(this.#storage, list);
   }
 
   /** Forgets a learned recipe (e.g. learned under the wrong selection). */
@@ -190,5 +318,8 @@ export class Brew {
   }
 }
 
-export const createBrew = (storage: Storage | null, now: () => number = () => performance.now()) =>
-  new Brew(storage, now);
+export const createBrew = (
+  storage: Storage | null,
+  now: () => number = () => performance.now(),
+  api: ScaleApi | null = null,
+) => new Brew(storage, now, api);

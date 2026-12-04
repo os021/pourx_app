@@ -1,19 +1,18 @@
 <script lang="ts">
   import type { Brew } from "../lib/brew.svelte";
   import { formatPercent } from "../lib/format";
-  import type { RecipeName } from "../lib/recipes";
+  import { slotLabel, type Slot } from "../lib/slots";
 
   let { brew }: { brew: Brew } = $props();
 
-  // The numbers the scale shows for each recipe in light-guide mode.
-  const LABEL: Record<RecipeName, string> = { strong: "1 Strong", balanced: "2 Balanced", sour: "3 Sour" };
-  const ORDER: RecipeName[] = ["strong", "balanced", "sour"];
+  const SLOTS: Slot[] = [1, 2, 3];
   const view = $derived(brew.view);
   const step = $derived(brew.guide?.step);
   const bar = $derived(Math.min(1, view?.progress ?? 0));
-  const name = $derived(brew.settings!.recipe);
-  const known = $derived(brew.recipes[name].steps.length > 0);
-  const learned = $derived(known && name !== "balanced");
+  const running = $derived(brew.runningContent);
+  const factory = $derived(running.kind === "factory" ? running.name : null);
+  const known = $derived(factory ? brew.recipes[factory].steps.length > 0 : running.kind === "user");
+  const learned = $derived(known && factory !== null && factory !== "balanced");
 </script>
 
 <section class="card guide" data-step={step}>
@@ -32,23 +31,25 @@
   </div>
 
   <div class="recipes" role="radiogroup" aria-label="Recipe chosen on the scale">
-    {#each ORDER as name}
+    {#each SLOTS as n}
       <button
         role="radio"
-        aria-checked={brew.settings?.recipe === name}
-        class:selected={brew.settings?.recipe === name}
-        onclick={() => brew.setRecipe(name)}>{LABEL[name]}</button
+        aria-checked={brew.settings?.pickedSlot === n}
+        class:selected={brew.settings?.pickedSlot === n}
+        onclick={() => brew.pickSlot(n)}>{n} {slotLabel(brew.slots[n - 1])}</button
       >
     {/each}
   </div>
   <p class="hint">
-    {#if learned}
+    {#if learned && factory}
       Targets learned from your brew.
-      <button class="ghost forget" onclick={() => brew.forgetRecipe(name)}>Forget</button>
+      <button class="ghost forget" onclick={() => brew.forgetRecipe(factory)}>Forget</button>
     {:else if known}
       Pick the same recipe as on the scale.
-    {:else}
+    {:else if factory}
       Targets for this recipe are learned during your first complete brew with it.
+    {:else}
+      Pick the slot chosen on the scale.
     {/if}
   </p>
 </section>

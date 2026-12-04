@@ -13,7 +13,7 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `flow.ts` | `flowRate(samples, now)`, `FLOW_WINDOW_MS` |
 | `autostart.ts` | `shouldAutoStart(armed, timer, netG, trend)`, `AUTOSTART_THRESHOLD_G` |
 | `ratio.ts` | `targetWater(dose, ratio)`, `progress(netG, target)` |
-| `settings.ts` | `Settings`, `DEFAULTS`, `load(storage)`, `save(storage, s)` (key `pourx.settings`) |
+| `settings.ts` | `Settings`, `DEFAULTS`, `load(storage)`, `save(storage, s)` (key `pourx.settings`). Fields `dose`, `ratio`, `autoStart`, `phoneSlot` (RCP-12, default 1), `pickedSlot` (RCP-9, default 2); an old stored `recipe` maps strong→1, balanced→2, sour→3 |
 | `status.ts` | `statusLabel(status, seenScale)` — the status bar text |
 | `format.ts` | `formatWeight`, `formatTime`, `formatFlow`, `formatPercent` (missing → "–") |
 | `graph.ts` | `segments(points)` — splits the flow graph at gaps over `GAP_MS` (1 s) |
@@ -21,17 +21,42 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `userRecipes.ts` | `UserRecipe`, `UserStep`, `template`, `FACTORY_TEMPLATES`, `validate`, `toStages`, `ratioOf`, `totalSeconds`, `newId`, `withEdits`, `load/saveUserRecipes` (key `pourx.userRecipes`), `loadKnownIds`, `rememberId` (key `pourx.knownIds`). RCP-1 model + tolerant storage; RCP-2 validation (1-15 alternating pour/pause steps, increasing targets, last = water, 1-600 s, 0.1 g multiples); RCP-3 template; RCP-4 stages; RCP-5 new id only when steps change |
 | `slots.ts` | `Slot`, `FACTORY_IDS`, `SlotContent`, `slotContent`, `slotLabel`, `assumedSlot`, `matchSlot`, `guideSteps`. RCP-9 assumed slot = phone slot if Brew pressed ≤ 10 min ago, else the picked one; RCP-10 slot contents (user current/old version, factory, other, unread) and the running recipe = the unique slot whose first pour target fits the weight jump |
 | `guide.ts` | `guideView(guide, weightG, recipe: Pick<Recipe, "steps">, waitStartMs)`, `stepIndex` — the light-guide text |
-| `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now)` — the brew state the screen shows |
-| `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status` |
+| `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now, api)`, `ScaleApi`, `UploadState` — the brew state the screen shows |
+| `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status`, and `brew.refreshSlots()` on every `connected` status (RCP-10); `tauriScaleApi` — `upload` → `upload_recipe { slot, id, stages }`, `readSlots` → `read_slots` |
 
 ## Brew state (`brew.svelte.ts`)
 
-`createBrew(storage, now)` takes the settings storage (or `null`) and a clock (default
-`performance.now`). Fields: `status`, `connected`, `rawG`, `offset`, `netG`, `timer`,
+`createBrew(storage, now, api)` takes the settings storage (or `null`), a clock (default
+`performance.now`) and the scale's recipe commands (`ScaleApi`, default `null` = no uploads;
+`App.svelte` passes `tauriScaleApi`). Fields: `status`, `connected`, `rawG`, `offset`, `netG`, `timer`,
 `elapsedMs`, `flow`, `graph: GraphPoint[]` (`{ elapsedMs, flow }`, recorded while the timer
 runs, capped at 6000 points ≈ 20 min), `settings`, `target`, `progress`. Methods: `onReading`,
 `onStatus`, `tick` (every 250 ms from `App.svelte`), `tare`, `clearTare`, `startStop`,
 `reset`, `setDose`, `setRatio`, `setAutoStart`.
+
+Recipes on the scale (`docs/recipe-editor.md`):
+
+- Fields: `userRecipes`, `knownIds` (id → name and steps, RCP-5), `slotIds` (3 ids as read,
+  `null` = not read), `slots` (derived `SlotContent[]`), `upload` (`idle` | `sending` | `ok` |
+  `failed` with `slot` and `message`), `brewPressedAtMs`, `runningSlot`, `runningContent`
+  (the running slot's `SlotContent`), `canUpload`.
+- `saveRecipe(r)` adds a new recipe, or replaces a saved one through `withEdits` (new id when the
+  steps change, RCP-5); the old and the new id are remembered in `knownIds`, so a slot still
+  holding the old id shows "(old version)". `deleteRecipe(id)` removes it. Both persist.
+- `sendToSlot(id, slot)` and `brewRecipe(id)` do nothing for an unknown or invalid recipe or
+  when `canUpload` is false. Otherwise the id is remembered, `upload` goes `sending`, then
+  `ok` or `failed(message)`; after every attempt the slots are re-read (`refreshSlots`; a failed
+  read keeps `slotIds`). A failed upload never changes the recipe list.
+- **RCP-8** `canUpload` = connected, the last guide step is not `pour`/`wait`, and no upload is
+  `sending`.
+- `brewRecipe(id)` uploads to `settings.phoneSlot` unless that slot already holds the id, then
+  sets `brewPressedAtMs` to the injected clock (not set when the upload fails).
+- **RCP-9** `runningSlot` is `pickedSlot` until the first light-guide ready; at each new ready
+  it becomes `assumedSlot(phoneSlot, brewPressedAtMs, now, pickedSlot)`. At the first
+  pour (stage 0) → wait (stage 1) switch, `matchSlot(slots, recipes, previous weight, current
+  weight)` corrects it when exactly one slot fits. `view` uses `guideSteps(runningContent,
+  recipes)`; unread or unknown slots have no targets.
+- **RCP-12** `setPhoneSlot(s)` and `pickSlot(s)` change and save the settings.
 
 Timer and flow use one clock: the frontend's arrival time of each reading. `t_ms` from Rust is
 kept in the event but not used for brew maths, so the 250 ms tick and the readings never
@@ -74,8 +99,10 @@ notch, follows the system light/dark setting.
 While readings carry `guide` (the scale is in light-guide mode), `Brew.guide` is set and the
 screen switches: the weight card shows the scale's weight (`shownG`, the scale tared itself);
 `GuidePanel` replaces the ratio panel and shows the instruction, pace hint, stage, progress
-toward the recipe's final target and the recipe selector (1 Strong, 2 Balanced, 3 Sour, as
-numbered on the scale). The app's tare is hidden. Start/Stop/Reset and the auto-start
+toward the recipe's final target and the slot selector: the three slots, each labelled
+"n " + `slotLabel` of its content ("1 Strong", "2 15 g → 250 g", "3 –"), picking
+`settings.pickedSlot`. The learned/Forget hint shows only when the running slot holds a
+factory recipe. The app's tare is hidden. Start/Stop/Reset and the auto-start
 checkbox stay (owner's request, 2026-11-26). A plain-mode reading switches back.
 
 - **LG-3** Built-in Balanced: pour 40 g, wait 30 s, pour 180 g, wait 5 s, pour 300 g.
@@ -83,8 +110,8 @@ checkbox stay (owner's request, 2026-11-26). A plain-mode reading switches back.
   5 g at or above the last reading before the switch; a wait is the scale-timer difference in
   whole seconds. A brew is learned only if it was seen from ready to done with every switch in
   order (ready→pour 0, pour s→wait/done s+1, wait s→pour s), no unknown step, no disconnect in
-  between, and no missing value. Only recipes whose targets are unknown (Sour, Strong) are
-  learned, once; Balanced is built in and never stored or overwritten. "Forget" clears a
+  between, and no missing value. Only factory recipes whose targets are unknown (Sour, Strong)
+  are learned, once, and only when the running slot holds that factory recipe; Balanced is built in and never stored or overwritten. "Forget" clears a
   learned recipe so the next complete brew learns it again.
 - The wait countdown runs only when the app saw the pour→wait switch itself; otherwise "Wait".
 - **LG-5** Step index: pour at stage s → 2s, wait at stage s → 2s − 1, done → past the end.
@@ -96,4 +123,4 @@ checkbox stay (owner's request, 2026-11-26). A plain-mode reading switches back.
   until Stop — so Stop gives the total brew time. A new ready (next brew) resets the timer and
   graph. The plain-mode auto-start rule (BRW-4) does not apply to guide readings. A disconnect
   keeps the guide.
-- The selected recipe is part of `Settings` (`recipe`, default `balanced`).
+- The picked slot is part of `Settings` (`pickedSlot`, default 2); see RCP-9 above.

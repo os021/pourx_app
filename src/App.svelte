@@ -6,7 +6,7 @@
   import StatusBar from "./components/StatusBar.svelte";
   import WeightDisplay from "./components/WeightDisplay.svelte";
   import { createBrew } from "./lib/brew.svelte";
-  import { connectScale } from "./lib/scale";
+  import { connectScale, tauriScaleApi } from "./lib/scale";
 
   const storage = (() => {
     try {
@@ -15,7 +15,7 @@
       return null;
     }
   })();
-  const brew = createBrew(storage);
+  const brew = createBrew(storage, undefined, tauriScaleApi);
 
   onMount(() => {
     let off: (() => void) | undefined;
