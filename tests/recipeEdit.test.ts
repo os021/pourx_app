@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { addStep, canSend, moveStep, removeStep, sameRecipe, savedAfter, setKind } from "../src/lib/recipeEdit";
+import { addStep, canSave, canSend, notFinite, moveStep, removeStep, sameRecipe, savedAfter, setKind } from "../src/lib/recipeEdit";
 import { formatRatio } from "../src/lib/format";
 import type { UserStep } from "../src/lib/userRecipes";
 
@@ -52,4 +52,26 @@ test("ui_2_saved_after_and_can_send", () => {
   expect(canSend(true, false, true)).toBe(false);
   expect(canSend(false, true, true)).toBe(false);
   expect(canSend(true, true, false)).toBe(false);
+});
+
+test("rcp_2_invalid_but_finite_draft_can_be_saved", () => {
+  const invalid = { id: "a", name: "", doseG: 0, waterG: 100, steps: [{ kind: "wait" as const, seconds: 0.5 }] };
+  expect(canSave(invalid)).toBe(true);
+  expect(notFinite(invalid)).toEqual([]);
+  expect(canSave({ id: "a", name: "x", doseG: 15, waterG: 100, steps: [] })).toBe(true);
+});
+
+test("rcp_2_not_finite_number_blocks_save_and_names_field", () => {
+  const r = { id: "a", name: "x", doseG: NaN, waterG: Infinity, steps: [
+    { kind: "pour" as const, targetG: NaN, seconds: 10 },
+    { kind: "wait" as const, seconds: NaN },
+  ] };
+  expect(canSave(r)).toBe(false);
+  expect(notFinite(r)).toEqual([
+    "Coffee (g) is not a number.",
+    "Water (g) is not a number.",
+    "Step 1: target is not a number.",
+    "Step 2: seconds is not a number.",
+  ]);
+  expect(canSave({ ...r, doseG: 15, waterG: 100, steps: [] })).toBe(true);
 });

@@ -34,14 +34,16 @@
     {#each SLOTS as n}
       <button
         role="radio"
-        aria-checked={brew.settings?.pickedSlot === n}
-        class:selected={brew.settings?.pickedSlot === n}
+        aria-checked={brew.runningSlot === n}
+        class:selected={brew.runningSlot === n}
         onclick={() => brew.pickSlot(n)}>{n} {slotLabel(brew.slots[n - 1])}</button
       >
     {/each}
   </div>
   <p class="hint">
-    {#if learned && factory}
+    {#if brew.runningUnknown}
+      The scale runs a recipe the app does not know. Pick the slot chosen on the scale.
+    {:else if learned && factory}
       Targets learned from your brew.
       <button class="ghost forget" onclick={() => brew.forgetRecipe(factory)}>Forget</button>
     {:else if known}

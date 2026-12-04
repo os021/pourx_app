@@ -5,11 +5,20 @@
  */
 import { shouldAutoStart } from "./autostart";
 import { flowRate, FLOW_WINDOW_MS, type Sample } from "./flow";
-import { guideView } from "./guide";
+import { followTheLight, guideView } from "./guide";
 import { BUILT_IN, forgetRecipe, Learner, loadRecipes, saveRecipe, type RecipeName } from "./recipes";
 import { progress, targetWater } from "./ratio";
 import { load, save, type Settings } from "./settings";
-import { assumedSlot, guideSteps, matchSlot, slotContent, type Slot, type SlotContent } from "./slots";
+import {
+  assumedSlot,
+  guideSteps,
+  knownFirstPour,
+  matchSlot,
+  slotContent,
+  withFactoryFallback,
+  type Slot,
+  type SlotContent,
+} from "./slots";
 import { net } from "./tare";
 import { elapsedMs, idle, reset, start, stop, type Timer } from "./timer";
 import type { Guide } from "./types/Guide";
@@ -44,6 +53,12 @@ export type UploadState =
   | { state: "ok"; slot: Slot }
   | { state: "failed"; slot: Slot; message: string };
 
+/** RCP-10: a failed slot read is tried again, up to this many attempts in all, 1 s apart. */
+const READ_ATTEMPTS = 3;
+const READ_RETRY_MS = 1000;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** 20 minutes of readings at about 5 per second. */
 const GRAPH_MAX_POINTS = 6000;
 
@@ -70,8 +85,13 @@ export class Brew {
   upload = $state<UploadState>({ state: "idle" });
   /** When Brew last sent / confirmed the phone slot's recipe (frontend clock), for RCP-9. */
   brewPressedAtMs = $state<number | null>(null);
-  /** The slot assumed (or matched) at the last ready; null before any ready (RCP-9). */
+  /**
+   * The slot assumed to run: set at each ready, by a pick in the guide panel, by Brew outside a
+   * brew, and by a unique match at the first switch; null until one of these (RCP-9).
+   */
   #assumedSlot = $state<Slot | null>(null);
+  /** RCP-9: the first switch disproved the assumption and no slot fits: no targets this brew. */
+  runningUnknown = $state(false);
 
   connected = $derived(this.status.state === "connected");
   netG = $derived(this.rawG === null ? null : net(this.rawG, this.offset));
@@ -84,19 +104,19 @@ export class Brew {
   slots = $derived<SlotContent[]>(this.slotIds.map((id) => slotContent(id, this.knownIds, this.userRecipes)));
   /** The slot whose recipe the scale is running: before any ready, the picked one (RCP-9). */
   runningSlot = $derived<Slot>(this.#assumedSlot ?? this.settings!.pickedSlot);
-  runningContent = $derived<SlotContent>(this.slots[this.runningSlot - 1]);
-  /** RCP-8: connected, not mid-brew, one upload at a time. */
+  /** The running slot's content; an unread slot counts as its factory recipe (LG-3). */
+  runningContent = $derived<SlotContent>(withFactoryFallback(this.slots[this.runningSlot - 1], this.runningSlot));
+  /** RCP-8: connected, not mid-brew (in light-guide mode only ready and done), one upload at a time. */
   canUpload = $derived(
     this.connected &&
-      this.guide?.step !== "pour" &&
-      this.guide?.step !== "wait" &&
+      (this.guide === null || this.guide.step === "ready" || this.guide.step === "done") &&
       this.upload.state !== "sending",
   );
-  view = $derived(
-    this.guide && this.rawG !== null
-      ? guideView(this.guide, this.rawG, { steps: guideSteps(this.runningContent, this.recipes) }, this.waitStartMs)
-      : null,
-  );
+  view = $derived.by(() => {
+    if (!this.guide || this.rawG === null) return null;
+    if (this.runningUnknown) return followTheLight(guideView(this.guide, this.rawG, { steps: [] }, this.waitStartMs), this.guide);
+    return guideView(this.guide, this.rawG, { steps: guideSteps(this.runningContent, this.recipes) }, this.waitStartMs);
+  });
 
   #learner = new Learner();
   #savedThisBrew = false;
@@ -105,11 +125,13 @@ export class Brew {
   #storage: Storage | null;
   #now: () => number;
   #api: ScaleApi | null;
+  #delay: (ms: number) => Promise<void>;
 
-  constructor(storage: Storage | null, now: () => number, api: ScaleApi | null) {
+  constructor(storage: Storage | null, now: () => number, api: ScaleApi | null, delay: (ms: number) => Promise<void>) {
     this.#storage = storage;
     this.#now = now;
     this.#api = api;
+    this.#delay = delay;
     this.settings = load(storage);
     this.recipes = loadRecipes(storage);
     this.userRecipes = loadUserRecipes(storage);
@@ -157,6 +179,7 @@ export class Brew {
     if (guide.step === "ready" && prev?.step !== "ready") {
       // A new light-guide brew: start from 0:00.
       this.#savedThisBrew = false;
+      this.runningUnknown = false;
       this.reset();
       const { phoneSlot, pickedSlot } = this.settings!;
       this.#assumedSlot = assumedSlot(phoneSlot, this.brewPressedAtMs, this.#now(), pickedSlot);
@@ -164,7 +187,13 @@ export class Brew {
     // RCP-9: the first pour→wait switch tells which slot runs, if exactly one first target fits.
     if (prev?.step === "pour" && prev.stage === 0 && guide.step === "wait" && guide.stage === 1 && beforeG !== null) {
       const matched = matchSlot(this.slots, this.recipes, beforeG, weightG);
-      if (matched !== null) this.#assumedSlot = matched;
+      if (matched !== null) {
+        this.#assumedSlot = matched;
+      } else {
+        // The assumed slot's own first target disproves it: say "Follow the light" instead.
+        const t = knownFirstPour(this.runningContent, this.recipes);
+        if (t !== null && !(beforeG <= t && t < weightG)) this.runningUnknown = true;
+      }
     }
     // The app's timer starts with the scale's first pour (LG-7) and runs on after the scale's
     // done, through the drawdown, until Stop.
@@ -180,7 +209,7 @@ export class Brew {
     this.#learner.observe(guide, weightG);
     const running = this.runningContent;
     // Only factory recipes whose targets are still unknown are learned; known ones never drift.
-    if (guide.step === "done" && !this.#savedThisBrew && running.kind === "factory" && this.recipes[running.name].steps.length === 0) {
+    if (guide.step === "done" && !this.#savedThisBrew && !this.runningUnknown && running.kind === "factory" && this.recipes[running.name].steps.length === 0) {
       const name = running.name;
       const learned = this.#learner.result(name);
       if (learned) {
@@ -191,9 +220,11 @@ export class Brew {
     }
   }
 
-  /** The slot picked in the guide panel (RCP-9). */
+  /** The slot picked in the guide panel (RCP-9): remembered, and from now on the running one. */
   pickSlot(pickedSlot: Slot) {
     this.#update({ pickedSlot });
+    this.#assumedSlot = pickedSlot;
+    this.runningUnknown = false;
   }
 
   /** The slot Brew sends to (RCP-12). */
@@ -244,16 +275,26 @@ export class Brew {
     const slot = this.settings!.phoneSlot;
     if (this.slotIds[slot - 1] !== id && !(await this.sendToSlot(id, slot))) return;
     this.brewPressedAtMs = this.#now();
+    // Already at ready (or not brewing): the scale will run the phone slot. Never mid-brew.
+    const step = this.guide?.step;
+    if (step !== "pour" && step !== "wait" && step !== "unknown") {
+      this.#assumedSlot = slot;
+      this.runningUnknown = false;
+    }
   }
 
-  /** Reads the three slot ids; a failed read keeps the last ones (RCP-10). */
+  /** Reads the three slot ids, up to 3 attempts 1 s apart; a failed read keeps the last ones (RCP-10). */
   async refreshSlots() {
     if (!this.#api) return;
-    try {
-      const ids = await this.#api.readSlots();
-      this.slotIds = [0, 1, 2].map((i) => (typeof ids[i] === "string" ? ids[i]!.toLowerCase() : null));
-    } catch {
-      // Not connected or no answer: the list keeps what it showed.
+    for (let attempt = 1; attempt <= READ_ATTEMPTS; attempt++) {
+      try {
+        const ids = await this.#api.readSlots();
+        this.slotIds = [0, 1, 2].map((i) => (typeof ids[i] === "string" ? ids[i]!.toLowerCase() : null));
+        return;
+      } catch {
+        // Not connected or no answer: try again; after the last attempt the list keeps what it showed.
+        if (attempt < READ_ATTEMPTS) await this.#delay(READ_RETRY_MS);
+      }
     }
   }
 
@@ -322,4 +363,5 @@ export const createBrew = (
   storage: Storage | null,
   now: () => number = () => performance.now(),
   api: ScaleApi | null = null,
-) => new Brew(storage, now, api);
+  delay: (ms: number) => Promise<void> = sleep,
+) => new Brew(storage, now, api, delay);

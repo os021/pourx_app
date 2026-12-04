@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Brew } from "../lib/brew.svelte";
   import { formatRatio, formatTime } from "../lib/format";
-  import { addStep, canSend, moveStep, removeStep, sameRecipe, savedAfter, setKind } from "../lib/recipeEdit";
+  import { addStep, canSave, canSend, notFinite, moveStep, removeStep, sameRecipe, savedAfter, setKind } from "../lib/recipeEdit";
   import { ratioOf, totalSeconds, validate, type UserRecipe } from "../lib/userRecipes";
   import SlotPicker from "./SlotPicker.svelte";
 
@@ -11,6 +11,7 @@
   // svelte-ignore state_referenced_locally
   let draft = $state<UserRecipe>(structuredClone($state.snapshot(recipe)));
   const problems = $derived(validate(draft));
+  const unsaveable = $derived(notFinite(draft));
   const unchanged = $derived(sameRecipe(brew.userRecipes.find((r) => r.id === draft.id), $state.snapshot(draft)));
 
   function save() {
@@ -74,14 +75,15 @@
     <button onclick={() => (draft.steps = addStep(draft.steps, "wait"))}>Add pause</button>
   </div>
 
-  {#if problems.length > 0}
+  {#if unsaveable.length > 0 || problems.length > 0}
     <ul class="problems">
+      {#each unsaveable as p}<li>{p} Fix it to save.</li>{/each}
       {#each problems as p}<li>{p}</li>{/each}
     </ul>
   {/if}
 
   <div class="row">
-    <button class="primary" disabled={problems.length > 0} onclick={save}>Save</button>
+    <button class="primary" disabled={!canSave(draft)} onclick={save}>Save</button>
     <button onclick={onclose}>{unchanged ? "Done" : "Cancel"}</button>
   </div>
 

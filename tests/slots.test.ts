@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { BUILT_IN } from "../src/lib/recipes";
-import { assumedSlot, FACTORY_IDS, guideSteps, matchSlot, slotContent, slotLabel, type SlotContent } from "../src/lib/slots";
+import {
+  assumedSlot, FACTORY_IDS, guideSteps, knownFirstPour, matchSlot, slotContent, slotLabel, withFactoryFallback, type SlotContent,
+} from "../src/lib/slots";
 import type { UserRecipe, UserStep } from "../src/lib/userRecipes";
 
 const id = (n: string) => n.padEnd(32, "0");
@@ -66,4 +68,20 @@ test("RCP-10 guideSteps", () => {
   expect(guideSteps(balanced, BUILT_IN)).toBe(BUILT_IN.balanced.steps);
   expect(guideSteps({ kind: "other" }, BUILT_IN)).toEqual([]);
   expect(guideSteps({ kind: "unread" }, BUILT_IN)).toEqual([]);
+});
+
+test("LG-3 unread slot falls back to its factory recipe", () => {
+  expect(withFactoryFallback({ kind: "unread" }, 1)).toEqual({ kind: "factory", name: "strong" });
+  expect(withFactoryFallback({ kind: "unread" }, 2)).toEqual({ kind: "factory", name: "balanced" });
+  expect(withFactoryFallback({ kind: "unread" }, 3)).toEqual({ kind: "factory", name: "sour" });
+  expect(withFactoryFallback({ kind: "other" }, 1)).toEqual({ kind: "other" });
+  expect(withFactoryFallback(balanced, 3)).toBe(balanced);
+});
+
+test("RCP-9 knownFirstPour only for exact targets", () => {
+  expect(knownFirstPour(user("Mine", 30), BUILT_IN)).toBe(30);
+  expect(knownFirstPour(balanced, BUILT_IN)).toBe(40);
+  expect(knownFirstPour({ kind: "factory", name: "strong" }, BUILT_IN)).toBeNull(); // only the template
+  expect(knownFirstPour({ kind: "other" }, BUILT_IN)).toBeNull();
+  expect(knownFirstPour({ kind: "unread" }, BUILT_IN)).toBeNull();
 });

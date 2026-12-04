@@ -338,7 +338,7 @@ type Deferred = { resolve: () => void; reject: (e: unknown) => void };
 function fakeApi(initial: (string | null)[] = [STRONG_ID, BALANCED_ID, SOUR_ID]) {
   const calls: ({ fn: "upload"; slot: number; id: string; stages: Stage[] } | { fn: "readSlots" })[] = [];
   const uploads: Deferred[] = [];
-  const state = { slots: [...initial], readFails: false };
+  const state = { slots: [...initial], readFails: false, readFailsLeft: 0 };
   const api: ScaleApi = {
     upload(slot, id, stages) {
       calls.push({ fn: "upload", slot, id, stages });
@@ -346,6 +346,10 @@ function fakeApi(initial: (string | null)[] = [STRONG_ID, BALANCED_ID, SOUR_ID])
     },
     readSlots() {
       calls.push({ fn: "readSlots" });
+      if (state.readFailsLeft > 0) {
+        state.readFailsLeft--;
+        return Promise.reject("No answer");
+      }
       return state.readFails ? Promise.reject("Not connected") : Promise.resolve([...state.slots]);
     },
   };
@@ -357,13 +361,18 @@ function scaleSetup(initial?: (string | null)[]) {
   const fake = fakeApi(initial);
   const storage = new MemoryStorage();
   const clock = { t: 0 };
-  const brew = createBrew(storage, () => clock.t, fake.api);
+  const delays: number[] = [];
+  const delay = (ms: number) => {
+    delays.push(ms);
+    return Promise.resolve();
+  };
+  const brew = createBrew(storage, () => clock.t, fake.api, delay);
   brew.onStatus({ state: "connected" });
   const guide = (weight_g: number, g: Guide | null) => {
     clock.t += 200;
     brew.onReading({ t_ms: clock.t, reading: { weight_g, trend: "steady", smart_mode: g !== null, guide: g } });
   };
-  return { ...fake, storage, clock, brew, guide };
+  return { ...fake, storage, clock, brew, guide, delays };
 }
 
 const MINE = template(15, 250, "aa".repeat(16)); // pours 30, 150, 250
@@ -547,4 +556,142 @@ test("rcp_9_brew_older_than_10_minutes_uses_picked_slot", async () => {
   clock.t += 600_001;
   guide(0, guided(0, "ready", 0));
   expect(brew.runningSlot).toBe(3);
+});
+
+// ---- Final review fixes ----
+
+test("rcp_9_pick_after_ready_changes_targets", async () => {
+  const { brew, guide } = scaleSetup([MINE.id, BALANCED_ID, SOUR_ID]);
+  brew.saveRecipe(MINE);
+  await brew.refreshSlots();
+  guide(0, guided(0, "ready", 0)); // assumes the picked slot 2 (Balanced)
+  expect(brew.runningSlot).toBe(2);
+  brew.pickSlot(1);
+  expect(brew.runningSlot).toBe(1);
+  guide(5, guided(0, "pour", 1));
+  expect(brew.view?.title).toBe("Pour to 30 g");
+});
+
+test("lg_4_learned_under_running_slot_after_pick", () => {
+  const storage = new MemoryStorage();
+  const clock = { t: 0 };
+  const brew = createBrew(storage, () => clock.t);
+  factorySlots(brew);
+  clock.t += 200;
+  brew.onReading({ t_ms: clock.t, reading: { weight_g: 0, trend: "steady", smart_mode: true, guide: guided(0, "ready", 0) } });
+  brew.pickSlot(1); // the owner corrects the pick after the scale reached ready
+  replay(brew, COMPLETE, clock);
+  expect(loadRecipes(storage).strong.steps).toEqual(BUILT_IN.balanced.steps);
+  expect(loadRecipes(storage).sour.steps).toEqual([]);
+  expect(loadRecipes(storage).balanced).toEqual(BUILT_IN.balanced);
+});
+
+test("rcp_9_brew_while_at_ready_uses_phone_slot", async () => {
+  const { brew, guide, uploads, state } = scaleSetup();
+  brew.saveRecipe(MINE);
+  await brew.refreshSlots();
+  guide(0, guided(0, "ready", 0)); // assumes the picked slot 2 (Balanced)
+  expect(brew.runningSlot).toBe(2);
+  const p = brew.brewRecipe(MINE.id); // phone slot 1
+  state.slots[0] = MINE.id;
+  uploads[0].resolve();
+  await p;
+  expect(brew.runningSlot).toBe(1);
+  guide(12, guided(0, "pour", 1));
+  expect(brew.view?.title).toBe("Pour to 30 g");
+});
+
+test("rcp_9_brew_while_slot_holds_it_at_ready_uses_phone_slot", async () => {
+  const { brew, guide } = scaleSetup([MINE.id, BALANCED_ID, SOUR_ID]);
+  brew.saveRecipe(MINE);
+  await brew.refreshSlots();
+  guide(0, guided(0, "ready", 0));
+  expect(brew.runningSlot).toBe(2);
+  await brew.brewRecipe(MINE.id);
+  expect(brew.runningSlot).toBe(1);
+});
+
+test("rcp_8_no_upload_during_unknown_step", () => {
+  const { brew, guide } = scaleSetup();
+  guide(20, guided(1, "unknown", 12)); // e.g. a stir stage
+  expect(brew.canUpload).toBe(false);
+  guide(20, null); // plain mode allows
+  expect(brew.canUpload).toBe(true);
+});
+
+test("rcp_10_read_retries_three_times_one_second_apart", async () => {
+  const { brew, state, calls, delays } = scaleSetup();
+  state.readFailsLeft = 2;
+  await brew.refreshSlots();
+  expect(calls.filter((c) => c.fn === "readSlots")).toHaveLength(3);
+  expect(delays).toEqual([1000, 1000]);
+  expect(brew.slotIds).toEqual([STRONG_ID, BALANCED_ID, SOUR_ID]);
+});
+
+test("rcp_10_read_gives_up_after_three_attempts", async () => {
+  const { brew, state, calls, delays } = scaleSetup();
+  state.readFails = true;
+  await brew.refreshSlots();
+  expect(calls.filter((c) => c.fn === "readSlots")).toHaveLength(3);
+  expect(delays).toEqual([1000, 1000]);
+  expect(brew.slotIds).toEqual([null, null, null]);
+});
+
+test("lg_3_unread_slots_fall_back_to_factory_recipes", () => {
+  const { brew } = setup(); // slots never read
+  brew.onReading({ t_ms: 0, reading: { weight_g: 12, trend: "rising", smart_mode: true, guide: guided(0, "pour", 1) } });
+  expect(brew.view?.title).toBe("Pour to 40 g"); // slot 2 = Balanced
+});
+
+test("lg_4_unread_slots_learn_under_factory_name", () => {
+  const storage = new MemoryStorage();
+  const clock = { t: 0 };
+  const brew = createBrew(storage, () => clock.t);
+  brew.pickSlot(3);
+  replay(brew, COMPLETE, clock);
+  expect(loadRecipes(storage).sour.steps).toEqual(BUILT_IN.balanced.steps);
+});
+
+test("rcp_9_disproved_assumption_follows_the_light", async () => {
+  const other1 = "bb".repeat(16);
+  const other2 = "cc".repeat(16);
+  const { brew, guide, storage, state, uploads } = scaleSetup([BALANCED_ID, other1, other2]);
+  brew.setPhoneSlot(2);
+  brew.saveRecipe(MINE);
+  await brew.refreshSlots();
+  const p = brew.brewRecipe(MINE.id); // phone slot 2 now holds MINE (first pour 30 g)
+  state.slots[1] = MINE.id;
+  uploads[0].resolve();
+  await p;
+  guide(0, guided(0, "ready", 0));
+  expect(brew.runningSlot).toBe(2);
+  guide(12, guided(0, "pour", 1));
+  expect(brew.view?.title).toBe("Pour to 30 g");
+  guide(49.8, guided(0, "pour", 4));
+  guide(50.3, guided(1, "wait", 4.2)); // switched at 50 g: not 30 g, and no slot fits
+  expect(brew.runningUnknown).toBe(true);
+  expect(brew.view?.title).toBe("Follow the light");
+  expect(brew.view?.total).toBeNull();
+  guide(50.5, guided(1, "pour", 34.2));
+  expect(brew.view?.title).toBe("Follow the light");
+  expect(brew.view?.target).toBeNull();
+  guide(300, guided(3, "done", 90));
+  expect(loadRecipes(storage)).toEqual(BUILT_IN);
+  guide(0, guided(0, "ready", 0)); // a new brew starts sure again
+  expect(brew.runningUnknown).toBe(false);
+});
+
+test("rcp_9_disproved_assumption_other_slots_unknown", async () => {
+  const { brew, guide, state, uploads } = scaleSetup([STRONG_ID, "bb".repeat(16), "cc".repeat(16)]);
+  brew.saveRecipe(MINE);
+  await brew.refreshSlots();
+  const p = brew.brewRecipe(MINE.id); // phone slot 1 = 30 g first pour
+  state.slots[0] = MINE.id;
+  uploads[0].resolve();
+  await p;
+  guide(0, guided(0, "ready", 0));
+  guide(39.8, guided(0, "pour", 4));
+  guide(40.3, guided(1, "wait", 4.2));
+  expect(brew.view?.title).toBe("Follow the light");
+  expect(brew.view?.total).toBeNull();
 });

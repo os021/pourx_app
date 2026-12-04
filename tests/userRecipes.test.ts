@@ -130,3 +130,14 @@ test("RCP-5 known ids", () => {
   expect(loadKnownIds(throwing)).toEqual({});
   expect(() => rememberId(throwing, {}, r)).not.toThrow();
 });
+
+test("rcp_1_saved_invalid_finite_recipe_loads_back", () => {
+  const storage = new MemoryStorage() as unknown as Storage;
+  const invalid: UserRecipe = {
+    id: "ab".repeat(16), name: "", doseG: 0, waterG: 250,
+    steps: [{ kind: "wait", seconds: 0 }, { kind: "pour", targetG: 999.99, seconds: 700 }],
+  };
+  expect(validate(invalid).length).toBeGreaterThan(0);
+  saveUserRecipes(storage, [invalid]);
+  expect(loadUserRecipes(storage)).toEqual([invalid]);
+});

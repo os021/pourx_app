@@ -90,3 +90,9 @@ export function guideView(guide: Guide, weightG: number, recipe: Pick<Recipe, "s
     progress: total === null ? null : Math.max(0, weightG) / total,
   };
 }
+
+/** RCP-9: the running recipe is not known: no targets, and pour / wait say "Follow the light". */
+export function followTheLight(v: GuideView, guide: Guide): GuideView {
+  const unsure = guide.step === "pour" || guide.step === "wait";
+  return { ...v, title: unsure ? "Follow the light" : v.title, target: null, total: null, progress: null };
+}

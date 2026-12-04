@@ -59,6 +59,26 @@ function firstPour(c: SlotContent, factory: Record<RecipeName, Recipe>): number 
   return null;
 }
 
+const FACTORY_BY_SLOT: Record<Slot, RecipeName> = { 1: "strong", 2: "balanced", 3: "sour" };
+
+/**
+ * LG-3: while a slot is unread (the read failed), it is taken to hold its factory recipe
+ * (1 Strong, 2 Balanced, 3 Sour), as before slots were read.
+ */
+export const withFactoryFallback = (c: SlotContent, slot: Slot): SlotContent =>
+  c.kind === "unread" ? { kind: "factory", name: FACTORY_BY_SLOT[slot] } : c;
+
+/**
+ * RCP-9: the slot's first pour target when it is known exactly (the owner's recipe, or a
+ * factory recipe built in or learned); website templates do not count. Else null.
+ */
+export function knownFirstPour(c: SlotContent, factory: Record<RecipeName, Recipe>): number | null {
+  if (c.kind === "user") return firstPour(c, factory);
+  if (c.kind !== "factory") return null;
+  const p = factory[c.name].steps.find((s) => s.kind === "pour");
+  return p?.kind === "pour" ? (p.targetG ?? null) : null;
+}
+
 /** RCP-10: the one slot whose first pour target T has beforeG ≤ T < afterG, else null. */
 export function matchSlot(
   slots: SlotContent[],

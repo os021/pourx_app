@@ -19,9 +19,9 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `graph.ts` | `segments(points)` — splits the flow graph at gaps over `GAP_MS` (1 s) |
 | `recipes.ts` | `Recipe`, `Step`, `BUILT_IN` (Balanced), `Learner`, `targetFrom`, `loadRecipes`, `saveRecipe` (key `pourx.recipes`) |
 | `userRecipes.ts` | `UserRecipe`, `UserStep`, `template`, `FACTORY_TEMPLATES`, `validate`, `toStages`, `ratioOf`, `totalSeconds`, `newId`, `withEdits`, `load/saveUserRecipes` (key `pourx.userRecipes`), `loadKnownIds`, `rememberId` (key `pourx.knownIds`). RCP-1 model + tolerant storage; RCP-2 validation (1-15 alternating pour/pause steps, increasing targets, last = water, 1-600 s, 0.1 g multiples); RCP-3 template; RCP-4 stages; RCP-5 new id only when steps change |
-| `slots.ts` | `Slot`, `FACTORY_IDS`, `SlotContent`, `slotContent`, `slotLabel`, `assumedSlot`, `matchSlot`, `guideSteps`. RCP-9 assumed slot = phone slot if Brew pressed ≤ 10 min ago, else the picked one; RCP-10 slot contents (user current/old version, factory, other, unread) and the running recipe = the unique slot whose first pour target fits the weight jump |
-| `recipeEdit.ts` | `addStep`, `removeStep`, `moveStep`, `setKind`, `sameRecipe`, `savedAfter`, `canSend` — pure step-list edits for the editor; `validate` judges the result |
-| `guide.ts` | `guideView(guide, weightG, recipe: Pick<Recipe, "steps">, waitStartMs)`, `stepIndex` — the light-guide text |
+| `slots.ts` | `Slot`, `FACTORY_IDS`, `SlotContent`, `slotContent`, `slotLabel`, `assumedSlot`, `matchSlot`, `guideSteps`, `withFactoryFallback` (unread slot n → its factory recipe), `knownFirstPour` (exact first target or null). RCP-9 assumed slot = phone slot if Brew pressed ≤ 10 min ago, else the picked one; RCP-10 slot contents (user current/old version, factory, other, unread) and the running recipe = the unique slot whose first pour target fits the weight jump |
+| `recipeEdit.ts` | `addStep`, `removeStep`, `moveStep`, `setKind`, `sameRecipe`, `savedAfter`, `canSend`, `notFinite`, `canSave` (RCP-2: save needs only finite numbers) — pure step-list edits for the editor; `validate` judges the result |
+| `guide.ts` | `guideView(guide, weightG, recipe: Pick<Recipe, "steps">, waitStartMs)`, `stepIndex`, `followTheLight(view, guide)` (RCP-9: no targets, pour/wait say "Follow the light") — the light-guide text |
 | `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now, api)`, `ScaleApi`, `UploadState` — the brew state the screen shows |
 | `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status`, and `brew.refreshSlots()` on every `connected` status (RCP-10); `tauriScaleApi` — `upload` → `upload_recipe { slot, id, stages }`, `readSlots` → `read_slots` |
 
@@ -40,24 +40,35 @@ Recipes on the scale (`docs/recipe-editor.md`):
 - Fields: `userRecipes`, `knownIds` (id → name and steps, RCP-5), `slotIds` (3 ids as read,
   `null` = not read), `slots` (derived `SlotContent[]`), `upload` (`idle` | `sending` | `ok` |
   `failed` with `slot` and `message`), `brewPressedAtMs`, `runningSlot`, `runningContent`
-  (the running slot's `SlotContent`), `canUpload`.
+  (the running slot's `SlotContent`; an unread slot counts as its factory recipe, 1 Strong,
+  2 Balanced, 3 Sour, via `withFactoryFallback`, so a failed read still gives LG-3 targets and
+  LG-4 learning), `runningUnknown`, `canUpload`.
 - `saveRecipe(r)` adds a new recipe, or replaces a saved one through `withEdits` (new id when the
   steps change, RCP-5); the old and the new id are remembered in `knownIds`, so a slot still
   holding the old id shows "(old version)". `deleteRecipe(id)` removes it. Both persist.
 - `sendToSlot(id, slot)` and `brewRecipe(id)` do nothing for an unknown or invalid recipe or
   when `canUpload` is false. Otherwise the id is remembered, `upload` goes `sending`, then
-  `ok` or `failed(message)`; after every attempt the slots are re-read (`refreshSlots`; a failed
-  read keeps `slotIds`). A failed upload never changes the recipe list.
-- **RCP-8** `canUpload` = connected, the last guide step is not `pour`/`wait`, and no upload is
-  `sending`.
+  `ok` or `failed(message)`; after every attempt the slots are re-read (`refreshSlots`: up to 3
+  attempts 1 s apart, the delay injected as `createBrew`'s fourth argument; if all fail
+  `slotIds` stay as they were). A failed upload never changes the recipe list.
+- **RCP-8** `canUpload` = connected, plain mode or a guide step of `ready`/`done` (so not
+  `pour`, `wait` or `unknown`, a stir stage), and no upload is `sending`.
 - `brewRecipe(id)` uploads to `settings.phoneSlot` unless that slot already holds the id, then
-  sets `brewPressedAtMs` to the injected clock (not set when the upload fails).
-- **RCP-9** `runningSlot` is `pickedSlot` until the first light-guide ready; at each new ready
-  it becomes `assumedSlot(phoneSlot, brewPressedAtMs, now, pickedSlot)`. At the first
+  sets `brewPressedAtMs` to the injected clock (not set when the upload fails) and, unless a
+  brew is in progress (guide step `pour`/`wait`/`unknown`), makes the phone slot the running one
+  at once (so Brew while the scale already sits at ready takes effect).
+- **RCP-9** `runningSlot` is the assumed slot, or `pickedSlot` before any assumption. The
+  assumption is set at each new light-guide ready to `assumedSlot(phoneSlot, brewPressedAtMs,
+  now, pickedSlot)`, by `pickSlot` (any time), and by `brewRecipe` (see above). At the first
   pour (stage 0) → wait (stage 1) switch, `matchSlot(slots, recipes, previous weight, current
-  weight)` corrects it when exactly one slot fits. `view` uses `guideSteps(runningContent,
-  recipes)`; unread or unknown slots have no targets.
-- **RCP-12** `setPhoneSlot(s)` and `pickSlot(s)` change and save the settings.
+  weight)` corrects it when exactly one slot fits; otherwise, if the running slot's first pour
+  target is known exactly (`knownFirstPour`: the owner's recipe, or a built-in/learned factory
+  recipe; not a website template) and does not fit, `runningUnknown` is set for the rest of the
+  brew: `view` has no targets (`followTheLight`: pour/wait say "Follow the light") and nothing is
+  learned. A new ready, a pick or a Brew clears it. Otherwise `view` uses
+  `guideSteps(runningContent, recipes)`; "other" slots have no targets.
+- **RCP-12** `setPhoneSlot(s)` changes and saves the settings; `pickSlot(s)` saves it and makes
+  `s` the running slot.
 
 Timer and flow use one clock: the frontend's arrival time of each reading. `t_ms` from Rust is
 kept in the event but not used for brew maths, so the 250 ms tick and the readings never
@@ -84,7 +95,9 @@ above, unchanged). Recipes shows `RecipeList`, or `RecipeEditor` while editing:
   20 g → 300 g, `FACTORY_TEMPLATES`, new id).
 - `RecipeEditor`: works on a copy; name, dose, water, live ratio and total time, steps (kind,
   target, seconds, move up/down, remove), add pour / add pause, `validate` messages. Save
-  (disabled while invalid) calls `saveRecipe` and keeps the editor open, rebasing the draft on the
+  is allowed for invalid recipes (RCP-2) and disabled only while a number is not finite
+  (`canSave` / `notFinite` in `recipeEdit.ts`, which name the field: a NaN would be stored as
+  null and the recipe dropped on load) calls `saveRecipe` and keeps the editor open, rebasing the draft on the
   saved result (`savedAfter`; the id changes when the steps did); the other button is Cancel while
   there are unsaved edits and Done once saved.
 - `SlotPicker`: three buttons, each showing the slot's current content; enabled only when
@@ -124,7 +137,8 @@ screen switches: the weight card shows the scale's weight (`shownG`, the scale t
 `GuidePanel` replaces the ratio panel and shows the instruction, pace hint, stage, progress
 toward the recipe's final target and the slot selector: the three slots, each labelled
 "n " + `slotLabel` of its content ("1 Strong", "2 15 g → 250 g", "3 –"), picking
-`settings.pickedSlot`. The learned/Forget hint shows only when the running slot holds a
+`settings.pickedSlot`; the highlighted slot is `runningSlot` (what the guide uses). When
+`runningUnknown`, the hint says the app does not know the running recipe. The learned/Forget hint shows only when the running slot holds a
 factory recipe. The app's tare is hidden. Start/Stop/Reset and the auto-start
 checkbox stay (owner's request, 2026-11-26). A plain-mode reading switches back.
 

@@ -49,3 +49,21 @@ export function savedAfter(before: UserRecipe[], after: UserRecipe[], draftId: s
 
 /** Send is allowed for a valid draft equal to the saved recipe, when the scale accepts uploads. */
 export const canSend = (valid: boolean, unchanged: boolean, canUpload: boolean): boolean => valid && unchanged && canUpload;
+
+/**
+ * RCP-2: the numbers in a draft that are not finite (an empty or unreadable field), one message
+ * each. Such a number would be stored as `null` and the whole recipe dropped on load.
+ */
+export function notFinite(r: UserRecipe): string[] {
+  const out: string[] = [];
+  if (!Number.isFinite(r.doseG)) out.push("Coffee (g) is not a number.");
+  if (!Number.isFinite(r.waterG)) out.push("Water (g) is not a number.");
+  r.steps.forEach((s, i) => {
+    if (s.kind === "pour" && !Number.isFinite(s.targetG)) out.push(`Step ${i + 1}: target is not a number.`);
+    if (!Number.isFinite(s.seconds)) out.push(`Step ${i + 1}: seconds is not a number.`);
+  });
+  return out;
+}
+
+/** RCP-2: invalid recipes can be saved (not sent), as long as every number is finite. */
+export const canSave = (r: UserRecipe): boolean => notFinite(r).length === 0;

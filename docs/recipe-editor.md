@@ -108,7 +108,8 @@ Stages: a start stage (type 0, 0 s, 0 g), then one per step with **cumulative** 
   pour, pause (wait or stir), pour, …, pour (the stream numbers stages that way, LG-5); pour
   targets strictly increase; the last pour target equals the total water; every duration is a whole number of seconds 1–600; every
   target is a multiple of 0.1 g ≤ 2000 g. Invalid recipes can be saved but not sent; the
-  editor names each problem.
+  editor names each problem. Save needs only every number (dose, water, targets, seconds) to
+  be finite; otherwise the editor names the field.
 - **RCP-3** Template for dose d and water w: pour to round5(2d) in 10 s, wait 30 s, pour to
   round5(0.6 w) in 40 s, wait 5 s, pour to w in 30 s (round5 = nearest multiple of 5 g).
   15 g → 250 g gives 30 / 30 s / 150 / 5 s / 250 (table above). Factory templates use the
@@ -126,18 +127,22 @@ Stages: a start stage (type 0, 0 s, 0 g), then one per step with **cumulative** 
   timeout (no retries: a resent PKG packet could be stored twice).
   After a stop it sends `0e c8` (readings back to 200 ms) and reports the failing step.
   After success or failure it reads the slot back; success means the slot holds the new id. Readings keep flowing to the frontend during the upload.
-- **RCP-8** Uploads are refused while the scale is mid-brew (last reading's guide step is
-  `pour` or `wait`) or not connected; one upload at a time. A disconnect during an upload
+- **RCP-8** Uploads are refused while the scale is mid-brew (in light-guide mode, any guide
+  step but `ready` and `done`: `pour`, `wait`, or `unknown` such as a stir stage) or not connected; one upload at a time. A disconnect during an upload
   fails it; the recipe in the app is never changed by a failed upload.
 - **RCP-9** Running recipe: when the scale goes to ready in light-guide mode, the app assumes
   the phone slot if Brew was pressed in the last 10 minutes, otherwise the recipe the owner
   last picked in the guide panel (today's selector, now listing slot contents). At the first
   pour→wait switch it takes the last reading before the switch (b) and the first after it
   (a); a slot matches if its first pour target T satisfies b ≤ T < a (the scale switches on the
-  first reading above the target). If exactly one slot matches, that slot is used; otherwise
-  the assumption stays. Factory recipes keep LG-3/LG-4 (Balanced built in, others learned).
-- **RCP-10** Slot reads happen on every connect and after every upload; while unknown the
-  list shows "–". Ids of the owner's recipes show the recipe name; factory ids show
+  first reading above the target). If exactly one slot matches, that slot is used; otherwise,
+  if the assumed slot's own first pour target T is known and does not satisfy b ≤ T < a, the
+  running recipe is unknown for the rest of this brew: no targets ("Follow the light") and no
+  learning; else the assumption stays. A pick in the guide panel makes the picked slot the
+  running one at once, and so does Brew unless a brew is in progress. Factory recipes keep LG-3/LG-4 (Balanced built in, others learned).
+- **RCP-10** Slot reads happen on every connect and after every upload, up to 3 attempts 1 s
+  apart; while unknown the list shows "–" and the guide treats slot n as its factory recipe
+  (1 Strong, 2 Balanced, 3 Sour; LG-3, LG-4). Ids of the owner's recipes show the recipe name; factory ids show
   Strong / Balanced / Sour; other ids show "Unknown recipe".
 - **RCP-11** Only these bytes are ever written: the nine upload commands of the table and
   `07 00 <s> 00 00`. A test checks every byte sequence the Rust side can produce against this
