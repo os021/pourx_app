@@ -1,4 +1,5 @@
-//! Decodes the PourX Oura notification on characteristic `ae810003`.
+//! Decodes the PourX Oura notification on characteristic `ae810003`, and encodes recipe
+//! uploads and slot reads for the write characteristics.
 //! See `docs/modules/protocol.md`.
 
 use serde::{Deserialize, Serialize};
@@ -271,8 +272,8 @@ pub fn id_to_hex(id: &RecipeId) -> String {
 
 /// Parses 32 hex characters (either case) into an id.
 pub fn id_from_hex(hex: &str) -> Result<RecipeId, String> {
-    if hex.len() != 32 || !hex.is_ascii() {
-        return Err(format!("id must be 32 hex characters, got {}", hex.len()));
+    if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("id must be 32 hex characters".to_string());
     }
     let mut id = [0u8; 16];
     for (i, byte) in id.iter_mut().enumerate() {
@@ -668,5 +669,7 @@ mod tests {
         assert!(id_from_hex(&hex[..31]).is_err());
         assert!(id_from_hex(&"zz".repeat(16)).is_err());
         assert!(id_from_hex("").is_err());
+        assert!(id_from_hex(&"+1".repeat(16)).is_err());
+        assert!(id_from_hex(&"-1".repeat(16)).is_err());
     }
 }

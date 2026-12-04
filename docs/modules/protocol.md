@@ -1,6 +1,6 @@
 # Protocol (`src-tauri/src/protocol.rs`)
 
-Decodes the notification the PourX Oura (PX0001) sends on characteristic
+Decodes the notification (and encodes recipe uploads and slot reads, see below) the PourX Oura (PX0001) sends on characteristic
 `ae810003-15a2-414b-9f8f-8097cc3870b6` (service `ae811822-15a2-414b-9f8f-8097cc3870b6`),
 about 5 times a second. Decoded from `docs/protocol/capture-2026-11-25.txt`, where an
 iPhone 15 in a case read 182.0 g.
@@ -50,6 +50,6 @@ the packets and checks each reply against `Packet.expect` (the OK-reply prefix).
 
 ## Not yet known
 
-- `ae810001` (write + notify) and `ae810002` (write without response) are probably the
-  command channel (tare, light ring, recipes). Nothing has been seen on them; the app does
-  not write to them.
+- Only the commands listed under "Writing recipes" are known and written (see
+  `docs/protocol/commands.md`); the app writes nothing else to `ae810001` / `ae810002`. Tare, the
+  light ring and brightness stay unwritten.
