@@ -104,9 +104,9 @@ Stages: a start stage (type 0, 0 s, 0 g), then one per step with **cumulative** 
   seconds }`, `wait { seconds }`, `stir { seconds }`. Saved in `localStorage`
   (`pourx.userRecipes`); unreadable entries are dropped one by one, a throwing storage never
   breaks the app.
-- **RCP-2** Valid when: name not empty; dose and water > 0; 1–12 steps; the first and last
-  step are pours; pour targets strictly increase; the last pour target equals the total water;
-  no two non-pour steps in a row; every duration is a whole number of seconds 1–600; every
+- **RCP-2** Valid when: name not empty; dose and water > 0; 1–15 steps that alternate
+  pour, pause (wait or stir), pour, …, pour (the stream numbers stages that way, LG-5); pour
+  targets strictly increase; the last pour target equals the total water; every duration is a whole number of seconds 1–600; every
   target is a multiple of 0.1 g ≤ 2000 g. Invalid recipes can be saved but not sent; the
   editor names each problem.
 - **RCP-3** Template for dose d and water w: pour to round5(2d) in 10 s, wait 30 s, pour to
@@ -118,7 +118,7 @@ Stages: a start stage (type 0, 0 s, 0 g), then one per step with **cumulative** 
   The app keeps a map id → recipe (also for ids no longer current, until the slot is
   overwritten), so slot contents are recognised after edits and restarts.
 - **RCP-6** `protocol.rs` encodes an upload from `(slot 0–3, id, stages)` into the packet list
-  of the table, and refuses: slot > 3, 0 or > 13 stages (start + 12 steps), first stage not
+  of the table, and refuses: slot > 3, fewer than 2 or more than 16 stages (start + 15 steps), first stage not
   type 0, a type outside 0–4, time or weight decreasing, values ≥ 2²⁴. Byte-exact tests use
   the 2026-12-04 upload (`p10:30,b10,p15:30`).
 - **RCP-7** `scale.rs` runs an upload as a sequence: write, wait up to 3 s for the reply on
