@@ -86,11 +86,12 @@ go through `ScaleLink::write`; the scale's replies come back on the session's ev
   permission as `Unknown`, and without this check its scans would silently find nothing forever.
   Then it scans with `ScanFilter::Service(0x181d)` (the scale advertises the standard Weight
   Scale service), returns the first device named `POURX` (`pick_scale`), and stops the scan.
-- `connect` (`link_up`): connects with a disconnect handler that sends
-  `LinkEvent::Disconnected`, then subscribes to `ae810003` (weight, becomes `Data`) and then CTL `ae810001` (replies, becomes
-  `Reply`) in service `ae811822…`. Each session's closures capture that session's own sender,
-  so a stale session never receives replies. If either subscribe fails it disconnects before returning the error: a scale left connected stops
-  advertising, and the next scan would never find it.
+- `connect` (`link_up`): connects with a disconnect handler that sends `LinkEvent::Disconnected`,
+  then subscribes to `ae810003` (weight, becomes `Data`) and then CTL `ae810001` (replies,
+  becomes `Reply`) in service `ae811822…`. Each session's closures capture that session's own
+  sender, so a stale session never receives replies. If either subscribe fails it disconnects
+  before returning the error: a scale left connected stops advertising, and the next scan would
+  never find it.
 - `write` sends to the characteristic by `Char`: CTL `ae810001` with response, PKG `ae810002`
   without response. Only the supervisor's allow-listed packets reach it.
 - `lib.rs` exposes the `upload_recipe(slot, id, stages)` and `read_slots()` commands, which send a
@@ -99,7 +100,8 @@ go through `ScaleLink::write`; the scale's replies come back on the session's ev
 ## Tauri wiring (`lib.rs`)
 
 - Events: `scale://status` (payload `Status`) and `scale://reading` (payload `ReadingEvent`).
-- Command: `get_status() -> Status`, the last status sent.
+- Commands: `get_status() -> Status`, the last status sent; `upload_recipe(slot, id, stages)` and
+  `read_slots()` (see Bluetooth below).
 - Managed state `ScaleRequests(mpsc::Sender<Request>)`: the sending end of the supervisor's
-  request channel (capacity 4). No commands use it yet.
+  request channel (capacity 4), used by `upload_recipe` and `read_slots`.
 - Logging: `env_logger`, default `info`; `RUST_LOG=pourx=debug` logs every reading.

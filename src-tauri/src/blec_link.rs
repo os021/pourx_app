@@ -8,11 +8,9 @@ use std::time::Duration;
 use std::future::Future;
 use tauri_plugin_blec::OnDisconnectHandler;
 
-use tauri_plugin_blec::models::{AdapterState, BleDevice, ScanFilter};
+use tauri_plugin_blec::models::{AdapterState, BleDevice, ScanFilter, WriteType};
 use tokio::sync::mpsc;
 use uuid::{Uuid, uuid};
-
-use tauri_plugin_blec::models::WriteType;
 
 use crate::protocol::Char;
 use crate::scale::{LinkEvent, ScaleLink};
