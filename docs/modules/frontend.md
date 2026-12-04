@@ -18,6 +18,7 @@ in `tests/`; components only display and forward clicks. Types for data from Rus
 | `format.ts` | `formatWeight`, `formatTime`, `formatFlow`, `formatPercent` (missing → "–") |
 | `graph.ts` | `segments(points)` — splits the flow graph at gaps over `GAP_MS` (1 s) |
 | `recipes.ts` | `Recipe`, `Step`, `BUILT_IN` (Balanced), `Learner`, `targetFrom`, `loadRecipes`, `saveRecipe` (key `pourx.recipes`) |
+| `userRecipes.ts` | `UserRecipe`, `UserStep`, `template`, `FACTORY_TEMPLATES`, `validate`, `toStages`, `ratioOf`, `totalSeconds`, `newId`, `withEdits`, `load/saveUserRecipes` (key `pourx.userRecipes`), `loadKnownIds`, `rememberId` (key `pourx.knownIds`). RCP-1 model + tolerant storage; RCP-2 validation (1-15 alternating pour/pause steps, increasing targets, last = water, 1-600 s, 0.1 g multiples); RCP-3 template; RCP-4 stages; RCP-5 new id only when steps change |
 | `guide.ts` | `guideView(guide, weightG, recipe, waitStartMs)`, `stepIndex` — the light-guide text |
 | `brew.svelte.ts` | `Brew` (runes) / `createBrew(storage, now)` — the brew state the screen shows |
 | `scale.ts` | `connectScale(brew)` — listens to `scale://reading` / `scale://status`, calls `get_status` |
