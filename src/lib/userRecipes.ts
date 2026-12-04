@@ -100,9 +100,9 @@ export function newId(random: (a: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBu
 }
 
 /** RCP-5: a new id exactly when the steps changed. */
-export function withEdits(saved: UserRecipe, edited: UserRecipe, newId: () => string): UserRecipe {
+export function withEdits(saved: UserRecipe, edited: UserRecipe, makeId: () => string): UserRecipe {
   const same = JSON.stringify(saved.steps) === JSON.stringify(edited.steps);
-  return { ...edited, id: same ? saved.id : newId() };
+  return { ...edited, id: same ? saved.id : makeId() };
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);

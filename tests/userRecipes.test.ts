@@ -60,26 +60,32 @@ test("RCP-4 toStages", () => {
   expect(s[2]).toEqual({ kind: "stir", time_s: 15, weight_g: 30 });
 });
 
-test("RCP-2 rules each give a message", () => {
-  const bad: UserRecipe[] = [
-    { ...base(), name: "  " },
-    { ...base(), doseG: 0 },
-    { ...base(), waterG: 0 },
-    withSteps([]),
-    withSteps(Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? pour(250 - 2 * (15 - i)) : wait()))),
-    withSteps([wait(), pour(250)]),
-    withSteps([pour(30), pour(250)]),
-    withSteps([pour(30), wait(), stir(), pour(250)]),
-    withSteps([pour(30), wait(), pour(250), wait()]),
-    withSteps([pour(100), wait(), pour(100), wait(), pour(250)]),
-    withSteps([pour(30), wait(), pour(200)]),
-    withSteps([pour(30, 0), wait(), pour(250)]),
-    withSteps([pour(30, 601), wait(), pour(250)]),
-    withSteps([pour(30), wait(1.5), pour(250)]),
-    { ...base(), waterG: 2000.1, steps: [pour(2000.1)] },
-    withSteps([pour(30.05), wait(), pour(250)]),
-  ];
-  for (const r of bad) expect(validate(r).length, JSON.stringify(r)).toBeGreaterThan(0);
+const alternating = (pours: number): UserStep[] =>
+  Array.from({ length: 2 * pours - 1 }, (_, i) => (i % 2 === 0 ? pour(10 * (i / 2 + 1)) : wait()));
+const cases: [string, UserRecipe, string][] = [
+  ["empty name", { ...base(), name: "  " }, "Give the recipe a name."],
+  ["dose 0", { ...base(), doseG: 0 }, "Dose must be more than 0 g."],
+  ["water 0", { ...base(), waterG: 0 }, "Water must be more than 0 g."],
+  ["0 steps", withSteps([]), "Add at least one step."],
+  ["17 steps", { ...base(), steps: [...alternating(8), wait(), pour(250)] }, "At most 15 steps."],
+  ["starts with wait", withSteps([wait(), pour(250)]), "Step 1: must be a pour."],
+  ["two pours", withSteps([pour(30), pour(250)]), "Step 2: must be a wait or stir"],
+  ["wait-stir", withSteps([pour(30), wait(), stir(), pour(250)]), "Step 3: must be a pour."],
+  ["ends with wait", withSteps([pour(30), wait(), pour(250), wait()]), "The last step must be a pour."],
+  ["targets equal", withSteps([pour(100), wait(), pour(100), wait(), pour(250)]), "Pour targets must keep increasing."],
+  ["last != water", withSteps([pour(30), wait(), pour(200)]), "The last pour must reach the total water."],
+  ["duration 0", withSteps([pour(30, 0), wait(), pour(250)]), "Step 1: duration"],
+  ["duration 601", withSteps([pour(30, 601), wait(), pour(250)]), "Step 1: duration"],
+  ["duration 1.5", withSteps([pour(30), wait(1.5), pour(250)]), "Step 2: duration"],
+  ["target 2000.1", { ...base(), waterG: 2000.1, steps: [pour(2000.1)] }, "Step 1: target"],
+  ["target 30.05", withSteps([pour(30.05), wait(), pour(250)]), "Step 1: target"],
+];
+test.each(cases)("RCP-2 %s", (_name, recipe, message) => {
+  expect(validate(recipe).some((m) => m.startsWith(message))).toBe(true);
+});
+
+test("RCP-2 15 steps and target 2000 are valid", () => {
+  expect(validate({ ...base(), steps: [...alternating(7), wait(), pour(250)] })).toEqual([]);
   expect(validate({ ...base(), waterG: 2000, steps: [pour(2000)] })).toEqual([]);
 });
 
