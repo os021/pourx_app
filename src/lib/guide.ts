@@ -32,12 +32,12 @@ export function stepIndex(guide: Guide, stepCount = 0): number | null {
   }
 }
 
-const pours = (recipe: Recipe) => recipe.steps.filter((s): s is Extract<Step, { kind: "pour" }> => s.kind === "pour");
+const pours = (recipe: Pick<Recipe, "steps">) => recipe.steps.filter((s): s is Extract<Step, { kind: "pour" }> => s.kind === "pour");
 
 /**
  * @param waitStartMs the scale timer when the current wait began (for the countdown), or null.
  */
-export function guideView(guide: Guide, weightG: number, recipe: Recipe, waitStartMs: number | null): GuideView {
+export function guideView(guide: Guide, weightG: number, recipe: Pick<Recipe, "steps">, waitStartMs: number | null): GuideView {
   const idx = stepIndex(guide, recipe.steps.length);
   const step = idx === null ? undefined : recipe.steps[idx];
   const pourCount = pours(recipe).length;
