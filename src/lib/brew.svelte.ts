@@ -4,6 +4,7 @@
  * A disconnect never resets anything (BRW-7).
  */
 import { shouldAutoStart } from "./autostart";
+import { debug } from "./debug";
 import { flowRate, FLOW_WINDOW_MS, type Sample } from "./flow";
 import { followTheLight, guideView } from "./guide";
 import { BUILT_IN, forgetRecipe, Learner, loadRecipes, saveRecipe, type RecipeName } from "./recipes";
@@ -139,6 +140,7 @@ export class Brew {
   }
 
   onStatus(s: Status) {
+    debug("status", s.state);
     this.status = s;
     // Readings may be missed while not connected: the current brew can no longer be learned.
     if (s.state !== "connected") this.#learner.invalidate();
@@ -172,6 +174,13 @@ export class Brew {
   #onGuide(guide: Guide | null, beforeG: number | null, weightG: number, t: number) {
     const prev = this.guide;
     this.guide = guide;
+    if (prev?.step !== guide?.step || prev?.stage !== guide?.stage) {
+      debug("guide", `${prev ? `${prev.step}/${prev.stage}` : "none"} -> ${guide ? `${guide.step}/${guide.stage}` : "none"}`, {
+        weightG: weightG,
+        t: Math.round(t),
+        timer: { ...this.timer },
+      });
+    }
     if (!guide) {
       if (prev) this.#learner = new Learner(); // left light-guide mode: forget the brew
       return;
@@ -198,6 +207,15 @@ export class Brew {
     // The app's timer starts with the scale's first pour (LG-7) and runs on after the scale's
     // done, through the drawdown, until Stop.
     const firstPour = prev?.step === "ready" && guide.step === "pour" && guide.stage === 0;
+    if (guide.step === "pour" && guide.stage === 0 && prev?.step !== "pour") {
+      debug("first-pour check", {
+        prevStep: prev?.step ?? null,
+        firstPour,
+        autoStart: this.settings!.autoStart,
+        running: this.timer.running,
+        accumulatedMs: this.timer.accumulatedMs,
+      });
+    }
     if (firstPour && this.settings!.autoStart && !this.timer.running && this.timer.accumulatedMs === 0) {
       this.timer = start(this.timer, t);
     }
@@ -334,11 +352,13 @@ export class Brew {
 
   startStop() {
     const t = this.#now();
+    debug(this.timer.running ? "stop pressed" : "start pressed", { timer: { ...this.timer } });
     this.timer = this.timer.running ? stop(this.timer, t) : start(this.timer, t);
     this.elapsedMs = elapsedMs(this.timer, t);
   }
 
   reset() {
+    debug("timer reset", { timer: { ...this.timer } });
     this.timer = reset();
     this.elapsedMs = 0;
     this.graph = [];
